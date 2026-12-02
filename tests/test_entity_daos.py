@@ -69,8 +69,20 @@ DAO_CASES = [
         "descripcion",
         "Feriado actualizado",
     ),
-    (MallaCurricularDAO, MallaCurricularDTO, {"id_carrera": 1, "id_asignatura": 2}, None, None),
-    (PrerequisitoDAO, PrerequisitoDTO, {"id_asignatura": 2, "id_prerequisito": 1}, None, None),
+    (
+        MallaCurricularDAO,
+        MallaCurricularDTO,
+        {"id_carrera": 1, "id_asignatura": 2, "semestre": 1},
+        "semestre",
+        2,
+    ),
+    (
+        PrerequisitoDAO,
+        PrerequisitoDTO,
+        {"id_carrera": 1, "id_asignatura": 2, "id_prerequisito": 1},
+        None,
+        None,
+    ),
 ]
 
 
@@ -147,3 +159,32 @@ def test_dao_crud_para_cada_tabla(
     assert dao.eliminar(consultado)
     assert not dao.existe(consultado)
     assert dao._conexion is None
+
+
+def test_prerequisitos_se_distinguen_por_carrera(database_path, monkeypatch):
+    with sqlite3.connect(database_path) as connection:
+        connection.execute(
+            "INSERT INTO Carrera (id_facultad, codigo, nombre) "
+            "VALUES (1, 'OTRAC', 'Otra carrera')"
+        )
+
+    monkeypatch.setattr("nucleo.daos.BASE_DATOS_CRONO", database_path)
+    dao = PrerequisitoDAO()
+    biologia = PrerequisitoDTO(
+        id_carrera=1,
+        id_asignatura=2,
+        id_prerequisito=1,
+    )
+    otra_carrera = PrerequisitoDTO(
+        id_carrera=2,
+        id_asignatura=2,
+        id_prerequisito=1,
+    )
+
+    assert dao.insertar(biologia) is None
+    assert dao.insertar(otra_carrera) is None
+    assert dao.existe(biologia)
+    assert dao.existe(otra_carrera)
+    assert dao.eliminar(biologia)
+    assert not dao.existe(biologia)
+    assert dao.existe(otra_carrera)

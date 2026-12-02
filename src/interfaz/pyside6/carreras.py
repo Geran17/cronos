@@ -189,7 +189,7 @@ class DialogoCarrera(QWidget):
         self.setWindowTitle(
             "Edita la carrera seleccionada" if fila is not None else "Agrega una nueva carrera"
         )
-        # self.resize(550, 500)
+        # self.resize(550, 500)Plan 2025
 
         self._crear_formulario()
         self._cargar_facultades()

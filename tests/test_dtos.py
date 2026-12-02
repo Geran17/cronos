@@ -168,13 +168,13 @@ DTO_CASES = [
     ),
     (
         MallaCurricularDTO,
-        ("id_carrera", "id_asignatura"),
-        (6, 4),
+        ("id_carrera", "id_asignatura", "semestre"),
+        (6, 4, 2),
     ),
     (
         PrerequisitoDTO,
-        ("id_asignatura", "id_prerequisito"),
-        (4, 2),
+        ("id_asignatura", "id_prerequisito", "id_carrera"),
+        (4, 2, 6),
     ),
 ]
 
@@ -192,8 +192,8 @@ DEFAULT_OVERRIDES = {
     InscripcionDTO: {"estado": "Cursando"},
     ActividadDTO: {"estado": "Pendiente"},
     CalendarioInstitucionalDTO: {"es_fijo": 0, "estado": "Activo"},
-    MallaCurricularDTO: {"id_asignatura": 0},
-    PrerequisitoDTO: {"id_prerequisito": 0},
+    MallaCurricularDTO: {"id_asignatura": 0, "semestre": 0},
+    PrerequisitoDTO: {"id_prerequisito": 0, "id_carrera": 0},
 }
 
 

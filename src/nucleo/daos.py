@@ -446,5 +446,5 @@ class MallaCurricularDAO(EntidadDAO):
 class PrerequisitoDAO(EntidadDAO):
     tabla = "Prerequisito"
     tipo_dto = PrerequisitoDTO
-    clave_primaria = ("id_asignatura", "id_prerequisito")
+    clave_primaria = ("id_carrera", "id_asignatura", "id_prerequisito")
     id_generado = False

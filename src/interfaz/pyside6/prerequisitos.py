@@ -9,13 +9,14 @@ from PySide6.QtWidgets import (
     QTableView,
     QAbstractItemView,
     QGridLayout,
+    QComboBox,
     QListWidget,
     QListWidgetItem,
     QMessageBox,
 )
 from PySide6.QtSql import QSqlRelationalTableModel, QSqlRelation, QSqlQuery
 from PySide6.QtGui import QFont
-from PySide6.QtCore import Qt
+from PySide6.QtCore import QSignalBlocker, Qt
 from interfaz.pyside6.estilos import (
     ESTILO_PUSH_BUTTON_AGREGAR,
 )
@@ -76,11 +77,13 @@ class Prerequisitos(QWidget):
         self.modelo.setTable("Prerequisito")
         self.modelo.setRelation(0, QSqlRelation("Asignatura", "id_asignatura", "nombre"))
         self.modelo.setRelation(1, QSqlRelation("Asignatura", "id_asignatura", "nombre"))
+        self.modelo.setRelation(2, QSqlRelation("Carrera", "id_carrera", "nombre"))
         if not self.modelo.select():
             LOGGER.error("Error al cargar los prerrequisitos: %s", self.modelo.lastError().text())
 
         self.modelo.setHeaderData(0, Qt.Orientation.Horizontal, "Asignatura")
         self.modelo.setHeaderData(1, Qt.Orientation.Horizontal, "Prerrequisito")
+        self.modelo.setHeaderData(2, Qt.Orientation.Horizontal, "Carrera")
         self.tabla.setModel(self.modelo)
         self.tabla.resizeColumnsToContents()
         self.tabla.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
@@ -100,6 +103,9 @@ class Prerequisitos(QWidget):
                 f"WHERE codigo LIKE {patron} OR nombre LIKE {patron}) "
                 "OR Prerequisito.id_prerequisito IN ("
                 "SELECT id_asignatura FROM Asignatura "
+                f"WHERE codigo LIKE {patron} OR nombre LIKE {patron}) "
+                "OR Prerequisito.id_carrera IN ("
+                "SELECT id_carrera FROM Carrera "
                 f"WHERE codigo LIKE {patron} OR nombre LIKE {patron})"
             )
         else:
@@ -131,20 +137,12 @@ class DialogoPrerequisito(QWidget):
         self.resize(900, 600)
 
         self._crear_formulario()
-        if not self._cargar_asignaturas():
+        if not self._cargar_carreras():
             self.button_asociar.setEnabled(False)
             return
 
-        if len(self.asignaturas) < 2:
-            QMessageBox.information(
-                self,
-                "Asignaturas insuficientes",
-                "Se necesitan al menos dos asignaturas para asociar prerrequisitos.",
-            )
-            self.button_asociar.setEnabled(False)
-            return
-
-        self._cargar_listas()
+        self.combo_carreras.currentIndexChanged.connect(self._cambiar_carrera)
+        self._cambiar_carrera(self.combo_carreras.currentIndex())
 
     def _crear_formulario(self):
         layout_main = QVBoxLayout()
@@ -153,7 +151,7 @@ class DialogoPrerequisito(QWidget):
 
         layout_grid.addWidget(
             QLabel(
-                "Selecciona una asignatura y marca sus prerrequisitos. "
+                "Selecciona una carrera, una asignatura de su malla y marca sus prerrequisitos. "
                 "Al asociar, la selección reemplaza las asociaciones actuales."
             ),
             0,
@@ -162,37 +160,40 @@ class DialogoPrerequisito(QWidget):
             2,
         )
 
-        layout_grid.addWidget(QLabel("Asignatura que requiere *"), 1, 0)
-        layout_grid.addWidget(QLabel("Asignaturas prerrequisito *"), 1, 1)
+        layout_grid.addWidget(QLabel("Carrera *"), 1, 0, 1, 2)
+        self.combo_carreras = QComboBox()
+        layout_grid.addWidget(self.combo_carreras, 2, 0, 1, 2)
 
+        layout_grid.addWidget(QLabel("Asignatura que requiere *"), 3, 0)
+        layout_grid.addWidget(QLabel("Asignaturas prerrequisito *"), 3, 1)
         self.line_buscar_asignatura = QLineEdit()
         self.line_buscar_asignatura.setPlaceholderText("Filtrar asignaturas")
         self.line_buscar_asignatura.textChanged.connect(self._filtrar_asignaturas)
-        layout_grid.addWidget(self.line_buscar_asignatura, 2, 0)
+        layout_grid.addWidget(self.line_buscar_asignatura, 4, 0)
 
         self.line_buscar_prerequisito = QLineEdit()
         self.line_buscar_prerequisito.setPlaceholderText("Filtrar prerrequisitos")
         self.line_buscar_prerequisito.textChanged.connect(self._filtrar_prerequisitos)
-        layout_grid.addWidget(self.line_buscar_prerequisito, 2, 1)
+        layout_grid.addWidget(self.line_buscar_prerequisito, 4, 1)
 
         self.lista_asignaturas = QListWidget()
         self.lista_asignaturas.setSelectionMode(
             QAbstractItemView.SelectionMode.SingleSelection
         )
-        self.lista_asignaturas.currentItemChanged.connect(
-            self._cargar_prerequisitos_actuales
-        )
-        layout_grid.addWidget(self.lista_asignaturas, 3, 0)
+        layout_grid.addWidget(self.lista_asignaturas, 5, 0)
 
         self.lista_prerequisitos = QListWidget()
         self.lista_prerequisitos.setSelectionMode(
             QAbstractItemView.SelectionMode.NoSelection
         )
+        self.lista_asignaturas.currentItemChanged.connect(
+            self._cargar_prerequisitos_actuales
+        )
         self.lista_prerequisitos.itemChanged.connect(self._actualizar_contador)
-        layout_grid.addWidget(self.lista_prerequisitos, 3, 1)
+        layout_grid.addWidget(self.lista_prerequisitos, 5, 1)
 
         self.label_seleccionados = QLabel("Seleccionados: 0")
-        layout_grid.addWidget(self.label_seleccionados, 4, 1)
+        layout_grid.addWidget(self.label_seleccionados, 6, 1)
         layout_grid.setColumnStretch(0, 1)
         layout_grid.setColumnStretch(1, 1)
 
@@ -210,15 +211,66 @@ class DialogoPrerequisito(QWidget):
 
         self.setLayout(layout_main)
 
-    def _cargar_asignaturas(self) -> bool:
+    def _cargar_carreras(self) -> bool:
         consulta = QSqlQuery(db=self.modelo.database())
         if not consulta.exec(
-            "SELECT id_asignatura, codigo, nombre FROM Asignatura ORDER BY codigo"
+            "SELECT id_carrera, codigo, nombre FROM Carrera ORDER BY codigo"
         ):
             error = consulta.lastError().text()
-            LOGGER.error("Error al cargar las asignaturas: %s", error)
-            QMessageBox.warning(self, "Error", f"No se pudieron cargar las asignaturas: {error}")
+            LOGGER.error("Error al cargar las carreras: %s", error)
+            QMessageBox.warning(self, "Error", f"No se pudieron cargar las carreras: {error}")
             return False
+
+        while consulta.next():
+            id_carrera = int(consulta.value("id_carrera"))
+            codigo = str(consulta.value("codigo"))
+            nombre = str(consulta.value("nombre"))
+            self.combo_carreras.addItem(f"{codigo} - {nombre}", id_carrera)
+        if self.combo_carreras.count() == 0:
+            QMessageBox.information(
+                self,
+                "Sin carreras",
+                "Primero debe registrar una carrera para asociar prerrequisitos.",
+            )
+            return False
+        return True
+
+    def _cambiar_carrera(self, _indice: int):
+        id_carrera = self.combo_carreras.currentData()
+        self.asignaturas.clear()
+        self.ids_prerequisitos_actuales.clear()
+        bloqueador_asignaturas = QSignalBlocker(self.lista_asignaturas)
+        bloqueador_prerequisitos = QSignalBlocker(self.lista_prerequisitos)
+        self.lista_asignaturas.clear()
+        self.lista_prerequisitos.clear()
+        if id_carrera is None:
+            self.lista_prerequisitos.setEnabled(False)
+            self.button_asociar.setEnabled(False)
+            return
+
+        consulta = QSqlQuery(db=self.modelo.database())
+        if not consulta.prepare(
+            "SELECT a.id_asignatura, a.codigo, a.nombre "
+            "FROM Malla_Curricular m "
+            "JOIN Asignatura a ON a.id_asignatura = m.id_asignatura "
+            "WHERE m.id_carrera = :id_carrera ORDER BY a.codigo"
+        ):
+            self._mostrar_error(
+                "No se pudieron cargar las asignaturas de la carrera",
+                consulta.lastError().text(),
+            )
+            self.lista_prerequisitos.setEnabled(False)
+            self.button_asociar.setEnabled(False)
+            return
+        consulta.bindValue(":id_carrera", id_carrera)
+        if not consulta.exec():
+            self._mostrar_error(
+                "No se pudieron cargar las asignaturas de la carrera",
+                consulta.lastError().text(),
+            )
+            self.lista_prerequisitos.setEnabled(False)
+            self.button_asociar.setEnabled(False)
+            return
 
         while consulta.next():
             self.asignaturas.append(
@@ -228,16 +280,7 @@ class DialogoPrerequisito(QWidget):
                     str(consulta.value("nombre")),
                 )
             )
-        if not self.asignaturas:
-            QMessageBox.information(
-                self,
-                "Sin asignaturas",
-                "Primero debe registrar asignaturas para asociar prerrequisitos.",
-            )
-            return False
-        return True
 
-    def _cargar_listas(self):
         for id_asignatura, codigo, nombre in self.asignaturas:
             item = QListWidgetItem(f"{codigo} - {nombre}")
             item.setData(Qt.ItemDataRole.UserRole, id_asignatura)
@@ -251,8 +294,27 @@ class DialogoPrerequisito(QWidget):
             item_prerequisito.setCheckState(Qt.CheckState.Unchecked)
             self.lista_prerequisitos.addItem(item_prerequisito)
 
+        del bloqueador_asignaturas
+        del bloqueador_prerequisitos
         self.lista_prerequisitos.setEnabled(False)
+        if len(self.asignaturas) < 2:
+            self.lista_asignaturas.setEnabled(False)
+            self.lista_prerequisitos.setEnabled(False)
+            self.button_asociar.setEnabled(False)
+            QMessageBox.information(
+                self,
+                "Asignaturas insuficientes",
+                "La malla de esta carrera debe tener al menos dos asignaturas.",
+            )
+            return
+        self.lista_asignaturas.setEnabled(True)
         self.button_asociar.setEnabled(False)
+        self._filtrar_asignaturas(self.line_buscar_asignatura.text())
+        self._filtrar_prerequisitos(self.line_buscar_prerequisito.text())
+        for indice in range(self.lista_asignaturas.count()):
+            if not self.lista_asignaturas.item(indice).isHidden():
+                self.lista_asignaturas.setCurrentRow(indice)
+                break
 
     def _filtrar_asignaturas(self, texto: str):
         patron = texto.casefold().strip()
@@ -266,11 +328,7 @@ class DialogoPrerequisito(QWidget):
     def _filtrar_prerequisitos(self, texto: str):
         patron = texto.casefold().strip()
         id_asignatura = self.lista_asignaturas.currentItem()
-        id_asignatura = (
-            id_asignatura.data(Qt.ItemDataRole.UserRole)
-            if id_asignatura is not None
-            else None
-        )
+        id_asignatura = id_asignatura.data(Qt.ItemDataRole.UserRole) if id_asignatura else None
         for indice in range(self.lista_prerequisitos.count()):
             item = self.lista_prerequisitos.item(indice)
             item_id = item.data(Qt.ItemDataRole.UserRole)
@@ -289,7 +347,8 @@ class DialogoPrerequisito(QWidget):
         id_asignatura = item.data(Qt.ItemDataRole.UserRole)
         consulta = QSqlQuery(db=self.modelo.database())
         if not consulta.prepare(
-            "SELECT id_prerequisito FROM Prerequisito WHERE id_asignatura = :id_asignatura"
+            "SELECT id_prerequisito FROM Prerequisito "
+            "WHERE id_carrera = :id_carrera AND id_asignatura = :id_asignatura"
         ):
             self._mostrar_error(
                 "No se pudieron cargar las asociaciones",
@@ -299,6 +358,7 @@ class DialogoPrerequisito(QWidget):
             self.button_asociar.setEnabled(False)
             return
 
+        consulta.bindValue(":id_carrera", self.combo_carreras.currentData())
         consulta.bindValue(":id_asignatura", id_asignatura)
         if not consulta.exec():
             self._mostrar_error(
@@ -337,19 +397,27 @@ class DialogoPrerequisito(QWidget):
         )
         self.label_seleccionados.setText(f"Seleccionados: {seleccionados}")
 
-    def _crear_ciclo(self, id_asignatura: int, id_prerequisito: int) -> bool | None:
+    def _crear_ciclo(
+        self,
+        id_carrera: int,
+        id_asignatura: int,
+        id_prerequisito: int,
+    ) -> bool | None:
         consulta = QSqlQuery(db=self.modelo.database())
         if not consulta.prepare(
             "WITH RECURSIVE alcanzables(id) AS ("
-            "SELECT id_prerequisito FROM Prerequisito WHERE id_asignatura = :inicio "
+            "SELECT id_prerequisito FROM Prerequisito "
+            "WHERE id_carrera = :id_carrera AND id_asignatura = :inicio "
             "UNION "
             "SELECT p.id_prerequisito FROM Prerequisito p "
-            "JOIN alcanzables a ON p.id_asignatura = a.id) "
+            "JOIN alcanzables a ON p.id_asignatura = a.id "
+            "WHERE p.id_carrera = :id_carrera) "
             "SELECT EXISTS(SELECT 1 FROM alcanzables WHERE id = :objetivo)"
         ):
             self._mostrar_error("No se pudo validar la asociación", consulta.lastError().text())
             return None
 
+        consulta.bindValue(":id_carrera", id_carrera)
         consulta.bindValue(":inicio", id_prerequisito)
         consulta.bindValue(":objetivo", id_asignatura)
         if not consulta.exec() or not consulta.next():
@@ -368,6 +436,7 @@ class DialogoPrerequisito(QWidget):
             return
 
         id_asignatura = int(asignatura.data(Qt.ItemDataRole.UserRole))
+        id_carrera = int(self.combo_carreras.currentData())
         seleccionados = {
             int(self.lista_prerequisitos.item(indice).data(Qt.ItemDataRole.UserRole))
             for indice in range(self.lista_prerequisitos.count())
@@ -398,7 +467,11 @@ class DialogoPrerequisito(QWidget):
                     "Una asignatura no puede ser su propio prerrequisito.",
                 )
                 return
-            crea_ciclo = self._crear_ciclo(id_asignatura, id_prerequisito)
+            crea_ciclo = self._crear_ciclo(
+                id_carrera,
+                id_asignatura,
+                id_prerequisito,
+            )
             if crea_ciclo is None:
                 return
             if crea_ciclo:
@@ -419,7 +492,8 @@ class DialogoPrerequisito(QWidget):
 
         borrar = QSqlQuery(db=base_datos)
         if not borrar.prepare(
-            "DELETE FROM Prerequisito WHERE id_asignatura = :id_asignatura"
+            "DELETE FROM Prerequisito "
+            "WHERE id_carrera = :id_carrera AND id_asignatura = :id_asignatura"
         ):
             base_datos.rollback()
             self._mostrar_error(
@@ -427,6 +501,7 @@ class DialogoPrerequisito(QWidget):
                 borrar.lastError().text(),
             )
             return
+        borrar.bindValue(":id_carrera", id_carrera)
         borrar.bindValue(":id_asignatura", id_asignatura)
         if not borrar.exec():
             base_datos.rollback()
@@ -439,8 +514,9 @@ class DialogoPrerequisito(QWidget):
         if seleccionados:
             insertar = QSqlQuery(db=base_datos)
             if not insertar.prepare(
-                "INSERT INTO Prerequisito (id_asignatura, id_prerequisito) "
-                "VALUES (:id_asignatura, :id_prerequisito)"
+                "INSERT INTO Prerequisito "
+                "(id_asignatura, id_prerequisito, id_carrera) "
+                "VALUES (:id_asignatura, :id_prerequisito, :id_carrera)"
             ):
                 base_datos.rollback()
                 self._mostrar_error(
@@ -451,6 +527,7 @@ class DialogoPrerequisito(QWidget):
             for id_prerequisito in seleccionados:
                 insertar.bindValue(":id_asignatura", id_asignatura)
                 insertar.bindValue(":id_prerequisito", id_prerequisito)
+                insertar.bindValue(":id_carrera", id_carrera)
                 if not insertar.exec():
                     base_datos.rollback()
                     self._mostrar_error(

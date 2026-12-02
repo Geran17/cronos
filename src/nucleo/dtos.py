@@ -232,6 +232,7 @@ class CalendarioInstitucionalDTO:
 class MallaCurricularDTO:
     id_carrera: Optional[int] = field(init=True, default=0)
     id_asignatura: Optional[int] = field(init=True, default=0)
+    semestre: Optional[int] = field(init=True, default=0)
 
     @property
     def to_dict(self) -> Dict:
@@ -246,6 +247,7 @@ class MallaCurricularDTO:
 class PrerequisitoDTO:
     id_asignatura: Optional[int] = field(init=True, default=0)
     id_prerequisito: Optional[int] = field(init=True, default=0)
+    id_carrera: Optional[int] = field(init=True, default=0)
 
     @property
     def to_dict(self) -> Dict:

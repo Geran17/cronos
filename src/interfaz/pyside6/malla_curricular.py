@@ -12,6 +12,10 @@ from PySide6.QtWidgets import (
     QListWidget,
     QListWidgetItem,
     QMessageBox,
+    QCheckBox,
+    QSpinBox,
+    QStyledItemDelegate,
+    QStyleOptionViewItem,
 )
 from PySide6.QtSql import QSqlRelationalTableModel, QSqlRelation, QSqlQuery
 from PySide6.QtGui import QFont
@@ -19,6 +23,14 @@ from PySide6.QtCore import Qt
 from interfaz.pyside6.estilos import ESTILO_PUSH_BUTTON_AGREGAR
 from utilidades.configuraciones import LOGGER
 from interfaz.pyside6.auxiliares import obtener_conexion
+
+
+class _AlineacionDerechaDelegate(QStyledItemDelegate):
+    def initStyleOption(self, option: QStyleOptionViewItem, index):
+        super().initStyleOption(option, index)
+        option.displayAlignment = (
+            Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter
+        )
 
 
 class MallaCurricular(QWidget):
@@ -79,8 +91,11 @@ class MallaCurricular(QWidget):
 
         self.modelo.setHeaderData(0, Qt.Orientation.Horizontal, "Carrera")
         self.modelo.setHeaderData(1, Qt.Orientation.Horizontal, "Asignatura")
+        self.modelo.setHeaderData(2, Qt.Orientation.Horizontal, "Semestre")
         self.tabla.setModel(self.modelo)
         self.tabla.resizeColumnsToContents()
+        self.tabla.setItemDelegateForColumn(2, _AlineacionDerechaDelegate(self.tabla))
+        self.tabla.setSortingEnabled(True)
         self.tabla.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
         self.tabla.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
         self.tabla.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
@@ -98,7 +113,8 @@ class MallaCurricular(QWidget):
                 f"WHERE codigo LIKE {patron} OR nombre LIKE {patron}) "
                 "OR Malla_Curricular.id_asignatura IN ("
                 "SELECT id_asignatura FROM Asignatura "
-                f"WHERE codigo LIKE {patron} OR nombre LIKE {patron})"
+                f"WHERE codigo LIKE {patron} OR nombre LIKE {patron}) "
+                f"OR CAST(Malla_Curricular.semestre AS TEXT) LIKE {patron}"
             )
         else:
             self.modelo.setFilter("")
@@ -129,6 +145,8 @@ class DialogoMallaCurricular(QWidget):
         self.carreras: list[tuple[int, str, str]] = []
         self.asignaturas: list[tuple[int, str, str]] = []
         self.ids_asignaturas_actuales: set[int] = set()
+        self.semestres_asignaturas_actuales: dict[int, int] = {}
+        self.controles_asignaturas: dict[int, tuple[QCheckBox, QSpinBox]] = {}
         self.setWindowTitle("Asociar asignaturas a una carrera")
         self.resize(900, 600)
 
@@ -165,6 +183,7 @@ class DialogoMallaCurricular(QWidget):
 
         layout_grid.addWidget(QLabel("Carrera *"), 1, 0)
         layout_grid.addWidget(QLabel("Asignaturas de la malla *"), 1, 1)
+        layout_grid.addWidget(QLabel("Semestre *"), 1, 2)
 
         self.line_buscar_carrera = QLineEdit()
         self.line_buscar_carrera.setPlaceholderText("Filtrar carreras")
@@ -174,7 +193,7 @@ class DialogoMallaCurricular(QWidget):
         self.line_buscar_asignatura = QLineEdit()
         self.line_buscar_asignatura.setPlaceholderText("Filtrar asignaturas")
         self.line_buscar_asignatura.textChanged.connect(self._filtrar_asignaturas)
-        layout_grid.addWidget(self.line_buscar_asignatura, 2, 1)
+        layout_grid.addWidget(self.line_buscar_asignatura, 2, 1, 1, 2)
 
         self.lista_carreras = QListWidget()
         self.lista_carreras.setSelectionMode(
@@ -189,13 +208,13 @@ class DialogoMallaCurricular(QWidget):
         self.lista_asignaturas.setSelectionMode(
             QAbstractItemView.SelectionMode.NoSelection
         )
-        self.lista_asignaturas.itemChanged.connect(self._actualizar_contador)
-        layout_grid.addWidget(self.lista_asignaturas, 3, 1)
+        layout_grid.addWidget(self.lista_asignaturas, 3, 1, 1, 2)
 
         self.label_seleccionadas = QLabel("Seleccionadas: 0")
         layout_grid.addWidget(self.label_seleccionadas, 4, 1)
         layout_grid.setColumnStretch(0, 1)
         layout_grid.setColumnStretch(1, 1)
+        layout_grid.setColumnStretch(2, 0)
 
         layout_buttons = QHBoxLayout()
         layout_main.addLayout(layout_buttons)
@@ -254,11 +273,28 @@ class DialogoMallaCurricular(QWidget):
             self.lista_carreras.addItem(item)
 
         for id_asignatura, codigo, nombre in self.asignaturas:
-            item = QListWidgetItem(f"{codigo} - {nombre}")
+            texto = f"{codigo} - {nombre}"
+            item = QListWidgetItem()
             item.setData(Qt.ItemDataRole.UserRole, id_asignatura)
-            item.setFlags(item.flags() | Qt.ItemFlag.ItemIsUserCheckable)
-            item.setCheckState(Qt.CheckState.Unchecked)
+            item.setData(Qt.ItemDataRole.UserRole + 1, texto)
+            fila = QWidget()
+            layout_fila = QHBoxLayout(fila)
+            layout_fila.setContentsMargins(4, 0, 4, 0)
+            seleccion = QCheckBox(texto)
+            seleccion.toggled.connect(self._actualizar_contador)
+            layout_fila.addWidget(seleccion, 1)
+            semestre = QSpinBox()
+            semestre.setRange(1, 12)
+            semestre.setValue(1)
+            semestre.setEnabled(False)
+            semestre.setToolTip(f"Semestre de {texto}")
+            semestre.setAccessibleName(f"Semestre de {texto}")
+            layout_fila.addWidget(semestre)
+            seleccion.toggled.connect(semestre.setEnabled)
+            self.controles_asignaturas[id_asignatura] = (seleccion, semestre)
+            item.setSizeHint(fila.sizeHint())
             self.lista_asignaturas.addItem(item)
+            self.lista_asignaturas.setItemWidget(item, fila)
 
         self.lista_asignaturas.setEnabled(False)
         self.button_asociar.setEnabled(False)
@@ -276,7 +312,8 @@ class DialogoMallaCurricular(QWidget):
         patron = texto.casefold().strip()
         for indice in range(self.lista_asignaturas.count()):
             item = self.lista_asignaturas.item(indice)
-            item.setHidden(patron not in item.text().casefold())
+            nombre = item.data(Qt.ItemDataRole.UserRole + 1)
+            item.setHidden(patron not in nombre.casefold())
 
     def _cargar_asignaturas_actuales(
         self,
@@ -284,6 +321,7 @@ class DialogoMallaCurricular(QWidget):
         _anterior=None,
     ):
         self.ids_asignaturas_actuales.clear()
+        self.semestres_asignaturas_actuales.clear()
         if item is None:
             self.lista_asignaturas.setEnabled(False)
             self.button_asociar.setEnabled(False)
@@ -293,7 +331,8 @@ class DialogoMallaCurricular(QWidget):
         id_carrera = item.data(Qt.ItemDataRole.UserRole)
         consulta = QSqlQuery(db=self.modelo.database())
         if not consulta.prepare(
-            "SELECT id_asignatura FROM Malla_Curricular WHERE id_carrera = :id_carrera"
+            "SELECT id_asignatura, semestre FROM Malla_Curricular "
+            "WHERE id_carrera = :id_carrera"
         ):
             self._mostrar_error(
                 "No se pudieron cargar las asignaturas de la carrera",
@@ -314,18 +353,23 @@ class DialogoMallaCurricular(QWidget):
             return
 
         while consulta.next():
-            self.ids_asignaturas_actuales.add(int(consulta.value("id_asignatura")))
+            id_asignatura = int(consulta.value("id_asignatura"))
+            semestre = consulta.value("semestre")
+            self.ids_asignaturas_actuales.add(id_asignatura)
+            self.semestres_asignaturas_actuales[id_asignatura] = (
+                int(semestre) if semestre is not None else 0
+            )
 
         patron = self.line_buscar_asignatura.text().casefold().strip()
         for indice in range(self.lista_asignaturas.count()):
             asignatura = self.lista_asignaturas.item(indice)
             id_asignatura = asignatura.data(Qt.ItemDataRole.UserRole)
-            asignatura.setCheckState(
-                Qt.CheckState.Checked
-                if id_asignatura in self.ids_asignaturas_actuales
-                else Qt.CheckState.Unchecked
-            )
-            asignatura.setHidden(patron not in asignatura.text().casefold())
+            seleccion, spin_semestre = self.controles_asignaturas[id_asignatura]
+            seleccion.setChecked(id_asignatura in self.ids_asignaturas_actuales)
+            semestre = self.semestres_asignaturas_actuales.get(id_asignatura, 1)
+            spin_semestre.setValue(semestre if 1 <= semestre <= 12 else 1)
+            nombre = asignatura.data(Qt.ItemDataRole.UserRole + 1)
+            asignatura.setHidden(patron not in nombre.casefold())
 
         self.lista_asignaturas.setEnabled(True)
         self.button_asociar.setEnabled(True)
@@ -333,8 +377,8 @@ class DialogoMallaCurricular(QWidget):
 
     def _actualizar_contador(self, _item=None):
         seleccionadas = sum(
-            self.lista_asignaturas.item(indice).checkState() == Qt.CheckState.Checked
-            for indice in range(self.lista_asignaturas.count())
+            seleccion.isChecked()
+            for seleccion, _semestre in self.controles_asignaturas.values()
         )
         self.label_seleccionadas.setText(f"Seleccionadas: {seleccionadas}")
 
@@ -346,12 +390,19 @@ class DialogoMallaCurricular(QWidget):
 
         id_carrera = int(carrera.data(Qt.ItemDataRole.UserRole))
         seleccionadas = {
-            int(self.lista_asignaturas.item(indice).data(Qt.ItemDataRole.UserRole))
-            for indice in range(self.lista_asignaturas.count())
-            if self.lista_asignaturas.item(indice).checkState() == Qt.CheckState.Checked
+            id_asignatura
+            for id_asignatura, (seleccion, _semestre) in self.controles_asignaturas.items()
+            if seleccion.isChecked()
+        }
+        semestres_seleccionados = {
+            id_asignatura: self.controles_asignaturas[id_asignatura][1].value()
+            for id_asignatura in seleccionadas
         }
 
-        if seleccionadas == self.ids_asignaturas_actuales:
+        if (
+            seleccionadas == self.ids_asignaturas_actuales
+            and semestres_seleccionados == self.semestres_asignaturas_actuales
+        ):
             QMessageBox.information(self, "Sin cambios", "La malla ya está actualizada.")
             return
 
@@ -397,8 +448,8 @@ class DialogoMallaCurricular(QWidget):
         if seleccionadas:
             insertar = QSqlQuery(db=base_datos)
             if not insertar.prepare(
-                "INSERT INTO Malla_Curricular (id_carrera, id_asignatura) "
-                "VALUES (:id_carrera, :id_asignatura)"
+                "INSERT INTO Malla_Curricular (id_carrera, id_asignatura, semestre) "
+                "VALUES (:id_carrera, :id_asignatura, :semestre)"
             ):
                 base_datos.rollback()
                 self._mostrar_error(
@@ -409,6 +460,7 @@ class DialogoMallaCurricular(QWidget):
             for id_asignatura in seleccionadas:
                 insertar.bindValue(":id_carrera", id_carrera)
                 insertar.bindValue(":id_asignatura", id_asignatura)
+                insertar.bindValue(":semestre", semestres_seleccionados[id_asignatura])
                 if not insertar.exec():
                     base_datos.rollback()
                     self._mostrar_error(

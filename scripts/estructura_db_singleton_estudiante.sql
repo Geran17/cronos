@@ -217,6 +217,7 @@ CREATE TABLE
     IF NOT EXISTS Malla_Curricular (
         id_carrera INTEGER NOT NULL,
         id_asignatura INTEGER NOT NULL,
+        semestre INTEGER NULL DEFAULT 0, -- Indica el numero de semestre que le corresponde a la asignatura
         PRIMARY KEY (id_carrera, id_asignatura),
         FOREIGN KEY (id_carrera) REFERENCES Carrera (id_carrera) ON DELETE CASCADE,
         FOREIGN KEY (id_asignatura) REFERENCES Asignatura (id_asignatura) ON DELETE CASCADE
@@ -226,9 +227,11 @@ CREATE TABLE
     IF NOT EXISTS Prerequisito (
         id_asignatura INTEGER NOT NULL,
         id_prerequisito INTEGER NOT NULL,
-        PRIMARY KEY (id_asignatura, id_prerequisito),
+        id_carrera INTEGER NOT NULL,
+        PRIMARY KEY (id_carrera, id_asignatura, id_prerequisito),
         FOREIGN KEY (id_asignatura) REFERENCES Asignatura (id_asignatura) ON DELETE CASCADE,
         FOREIGN KEY (id_prerequisito) REFERENCES Asignatura (id_asignatura) ON DELETE CASCADE,
+        FOREIGN KEY (id_carrera) REFERENCES Carrera (id_carrera) ON DELETE CASCADE,
         CHECK (id_asignatura <> id_prerequisito)
     );
 

@@ -1,6 +1,10 @@
 from PySide6.QtGui import QCloseEvent
 
-from utilidades.configuraciones import CONFIG_CRONO, LOGGER
+from utilidades.configuraciones import (
+    CONFIG_CRONO,
+    LOGGER,
+    clave_duracion_extendida,
+)
 from PySide6.QtWidgets import (
     QMainWindow,
     QDockWidget,
@@ -15,9 +19,13 @@ from PySide6.QtWidgets import (
     QListWidgetItem,
     QLineEdit,
     QComboBox,
+    QDialog,
+    QDialogButtonBox,
+    QFormLayout,
     QLabel,
     QPushButton,
     QMessageBox,
+    QSpinBox,
 )
 from PySide6.QtSql import QSqlQuery
 from PySide6.QtCore import QSettings, Qt
@@ -36,6 +44,7 @@ from interfaz.pyside6.tipos_actividades import TiposActividades
 from interfaz.pyside6.actividades import Actividades
 from interfaz.pyside6.calendario_academico import CalendarioAcademico
 from interfaz.pyside6.calendario_institucional import CalendarioInstitucional
+from interfaz.pyside6.dashboard import Dashboard
 from interfaz.pyside6.auxiliares import obtener_conexion
 
 # ==================================================================================================
@@ -89,6 +98,7 @@ class MainWindow(QMainWindow):
 
         titulo = str(self.setting.value("MainWindow/ultima_pestana", ""))
         items = {
+            "Dashboard": self.dock_menu.item_dashboard,
             "Facultades": self.dock_menu.item_facultades,
             "Carreras": self.dock_menu.item_carreras,
             "Profesores": self.dock_menu.item_profesores,
@@ -162,6 +172,24 @@ class DockMenu(QDockWidget):
         self.item_inicio = QTreeWidgetItem()
         self.item_inicio.setText(0, " 🏠 Inicio")
         self.tree_menu.addTopLevelItem(self.item_inicio)
+
+        self.item_dashboard = QTreeWidgetItem()
+        self.item_dashboard.setText(0, " 🔔 Dashboard")
+        self.item_dashboard.setData(0, Qt.ItemDataRole.UserRole, {'name': 'dashboard'})
+        self.item_inicio.addChild(self.item_dashboard)
+
+        self.item_calendario = QTreeWidgetItem()
+        self.item_calendario.setText(0, " 🗓️ Calendario")
+        self.item_calendario.setData(0, Qt.ItemDataRole.UserRole, {'name': 'calendario'})
+        self.item_inicio.addChild(self.item_calendario)
+
+        self.item_agenda = QTreeWidgetItem()
+        self.item_agenda.setText(0, " 📆 Agenda")
+        self.item_agenda.setData(0, Qt.ItemDataRole.UserRole, {'name': 'agenda'})
+        self.item_inicio.addChild(self.item_agenda)
+
+        # espandimos
+        self.item_inicio.setExpanded(True)
 
         # Academicos
         # --------------------------------------------------
@@ -312,6 +340,15 @@ class DockMenu(QDockWidget):
         self.item_webs.setToolTip(0, "Agregar sitios webs que quieras mostrar de la facultad")
         self.item_configuraciones.addChild(self.item_webs)
 
+        self.item_duracion_extendida = QTreeWidgetItem()
+        self.item_duracion_extendida.setText(0, "⏳ Duración extendida")
+        self.item_duracion_extendida.setData(
+            0,
+            Qt.ItemDataRole.UserRole,
+            {"name": "duracion_extendida"},
+        )
+        self.item_configuraciones.addChild(self.item_duracion_extendida)
+
         font_tree_menu = QFont()
         font_tree_menu.setPointSize(10)
         self.tree_menu.setFont(font_tree_menu)
@@ -411,6 +448,13 @@ class DockMenu(QDockWidget):
             self.dialogo_webs = SitiosWebs()
             self.dialogo_webs.setWindowModality(Qt.WindowModality.ApplicationModal)
             self.dialogo_webs.show()
+        elif datos['name'] == "duracion_extendida":
+            self.dialogo_duracion_extendida = DialogoDuracionExtendida(self)
+            self.dialogo_duracion_extendida.exec()
+        elif datos['name'] == 'dashboard':
+            if not self._existe_tab(widget=self.tab_principal, titulo="Dashboard"):
+                tab_dashboard = Dashboard()
+                self._agregar_tab(widget=tab_dashboard, titulo="Dashboard")
 
     # ┌──────────────────────────────────────────────────┐
     # │ Metodos Privados
@@ -431,6 +475,113 @@ class DockMenu(QDockWidget):
 # ┌──────────────────────────────────────────────────┐
 # │ Dialogos
 # └──────────────────────────────────────────────────┘
+
+
+class DialogoDuracionExtendida(QDialog):
+    def __init__(self, parent: QWidget | None = None):
+        super().__init__(parent)
+        self.setWindowTitle("Duración extendida")
+        self.setting = (
+            QSettings(str(CONFIG_CRONO), QSettings.Format.IniFormat)
+            if CONFIG_CRONO is not None
+            else None
+        )
+
+        layout = QFormLayout(self)
+        self.combo_carrera = QComboBox()
+        layout.addRow("Carrera:", self.combo_carrera)
+
+        self.spin_duracion = QSpinBox()
+        self.spin_duracion.setRange(0, 2_147_483_647)
+        self.spin_duracion.setSuffix(" años")
+        layout.addRow("Años de duración extendida:", self.spin_duracion)
+
+        botones = QDialogButtonBox(
+            QDialogButtonBox.StandardButton.Save | QDialogButtonBox.StandardButton.Cancel
+        )
+        self.button_guardar = botones.button(QDialogButtonBox.StandardButton.Save)
+        botones.accepted.connect(self._guardar)
+        botones.rejected.connect(self.reject)
+        layout.addRow(botones)
+
+        self._cargar_carreras()
+        self.combo_carrera.currentIndexChanged.connect(self._cargar_duracion)
+        if self.combo_carrera.count():
+            self._cargar_duracion()
+        elif self.button_guardar is not None:
+            self.button_guardar.setEnabled(False)
+
+    def _guardar(self):
+        if self.setting is None:
+            mensaje = "No está configurado el archivo de configuraciones."
+            LOGGER.error(mensaje)
+            QMessageBox.warning(self, "Error", mensaje)
+            return
+
+        id_carrera = self.combo_carrera.currentData()
+        if not isinstance(id_carrera, int):
+            mensaje = "Seleccione una carrera para guardar la duración extendida."
+            QMessageBox.warning(self, "Advertencia", mensaje)
+            return
+
+        clave = clave_duracion_extendida(id_carrera)
+        self.setting.setValue(clave, self.spin_duracion.value())
+        self.setting.sync()
+        if self.setting.status() != QSettings.Status.NoError:
+            mensaje = "No se pudo guardar la duración extendida en las configuraciones."
+            LOGGER.error(mensaje)
+            QMessageBox.warning(self, "Error", mensaje)
+            return
+        self.accept()
+
+    def _cargar_carreras(self):
+        conexion = obtener_conexion()
+        if conexion is None:
+            mensaje = "No se pudieron cargar las carreras: no hay conexión a la base de datos."
+            LOGGER.error(mensaje)
+            QMessageBox.warning(self, "Error", mensaje)
+            return
+
+        consulta = QSqlQuery(db=conexion)
+        if not consulta.exec("SELECT id_carrera, codigo, nombre FROM Carrera ORDER BY codigo"):
+            error = consulta.lastError().text()
+            LOGGER.error("No se pudieron cargar las carreras: %s", error)
+            QMessageBox.warning(
+                self,
+                "Error",
+                f"No se pudieron cargar las carreras: {error}",
+            )
+            return
+
+        while consulta.next():
+            self.combo_carrera.addItem(
+                f"{consulta.value('codigo')} - {consulta.value('nombre')}",
+                userData=int(consulta.value("id_carrera")),
+            )
+
+        if self.combo_carrera.count() == 0:
+            QMessageBox.information(
+                self,
+                "Sin carreras",
+                "Registre una carrera antes de configurar su duración extendida.",
+            )
+
+    def _cargar_duracion(self, _indice: int = -1):
+        id_carrera = self.combo_carrera.currentData()
+        if self.setting is None or not isinstance(id_carrera, int):
+            self.spin_duracion.setValue(0)
+            return
+
+        clave = clave_duracion_extendida(id_carrera)
+        duracion = self.setting.value(clave, 0, type=int)
+        if isinstance(duracion, int):
+            self.spin_duracion.setValue(duracion)
+        else:
+            LOGGER.warning(
+                "La duración extendida configurada para la carrera %s no es un entero",
+                id_carrera,
+            )
+            self.spin_duracion.setValue(0)
 
 
 class SitiosWebs(QWidget):
