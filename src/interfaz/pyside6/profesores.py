@@ -18,6 +18,7 @@ from PySide6.QtWidgets import (
 )
 
 from interfaz.pyside6.auxiliares import conectar_modelo
+from interfaz.pyside6.tablas import configurar_menu_contextual, configurar_tabla
 from interfaz.pyside6.estilos import (
     ESTILO_PUSH_BUTTON_AGREGAR,
     ESTILO_PUSH_BUTTON_EDITAR,
@@ -94,11 +95,19 @@ class Profesores(QWidget):
             self.modelo.setHeaderData(columna, Qt.Orientation.Horizontal, encabezado)
 
         self.tabla.setModel(self.modelo)
-        self.tabla.resizeColumnsToContents()
+        configurar_tabla(self.tabla)
         self.tabla.setColumnHidden(0, True)
         self.tabla.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
         self.tabla.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
         self.tabla.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
+        configurar_menu_contextual(
+            self.tabla,
+            (
+                ("Agregar", self.on_dialogo_agregar),
+                ("Editar", self.on_dialogo_editar),
+                ("Eliminar", self.on_dialogo_eliminar),
+            ),
+        )
 
     def on_buscar(self, texto: str):
         if self.modelo is None:

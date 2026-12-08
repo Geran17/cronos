@@ -6,14 +6,22 @@ from uuid import uuid4
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 import pytest
-from PySide6.QtGui import QColor
 from PySide6.QtCore import QSettings
+from PySide6.QtGui import QColor, QPalette
 from PySide6.QtSql import QSqlDatabase, QSqlTableModel
-from PySide6.QtWidgets import QApplication, QColorDialog, QMessageBox
+from PySide6.QtWidgets import (
+    QApplication,
+    QColorDialog,
+    QDialog,
+    QMessageBox,
+    QStyleOptionViewItem,
+)
 
 from interfaz.pyside6 import tipos_actividades
 from interfaz.pyside6.tipos_actividades import (
     CLAVE_COLORES,
+    DelegadoColorTipoActividad,
+    DialogoColoresGuardados,
     DialogoTipoActividad,
     TiposActividades,
 )
@@ -70,6 +78,23 @@ def test_crud_persistiendo_color_en_configuraciones(
     settings = QSettings(str(config_path), QSettings.Format.IniFormat)
     clave_color = f"{CLAVE_COLORES}/{tipo_id}"
     assert settings.value(clave_color) == "#336699"
+    delegado = page.tabla.itemDelegate()
+    assert isinstance(delegado, DelegadoColorTipoActividad)
+    opcion = QStyleOptionViewItem()
+    delegado.initStyleOption(opcion, page.modelo.index(0, 1))
+    assert opcion.palette.color(QPalette.ColorRole.Text) == QColor("#336699")
+
+    reuse_dialog = DialogoTipoActividad(page.modelo, page.tabla)
+
+    def seleccionar_color_guardado(dialogo):
+        assert dialogo.lista_colores.count() == 1
+        dialogo.lista_colores.setCurrentRow(0)
+        dialogo._aceptar()
+        return QDialog.DialogCode.Accepted
+
+    monkeypatch.setattr(DialogoColoresGuardados, "exec", seleccionar_color_guardado)
+    reuse_dialog.on_reutilizar_color()
+    assert reuse_dialog.color == QColor("#336699")
 
     edit_dialog = DialogoTipoActividad(page.modelo, page.tabla, fila=0)
     assert edit_dialog.color == QColor("#336699")
@@ -78,6 +103,8 @@ def test_crud_persistiendo_color_en_configuraciones(
     edit_dialog.on_aplicar()
     settings.sync()
     assert settings.value(clave_color) == "#ff8800"
+    delegado.initStyleOption(opcion, page.modelo.index(0, 1))
+    assert opcion.palette.color(QPalette.ColorRole.Text) == QColor("#ff8800")
     page.on_buscar("Examen final")
     assert page.modelo.rowCount() == 1
 
@@ -92,7 +119,7 @@ def test_crud_persistiendo_color_en_configuraciones(
     assert page.modelo.rowCount() == 0
     assert settings.value(clave_color) is None
 
-    del add_dialog, edit_dialog, settings
+    del add_dialog, edit_dialog, reuse_dialog, settings
     page.modelo = None
     page.deleteLater()
     aplicacion.processEvents()

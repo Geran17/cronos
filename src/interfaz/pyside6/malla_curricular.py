@@ -14,8 +14,6 @@ from PySide6.QtWidgets import (
     QMessageBox,
     QCheckBox,
     QSpinBox,
-    QStyledItemDelegate,
-    QStyleOptionViewItem,
 )
 from PySide6.QtSql import QSqlRelationalTableModel, QSqlRelation, QSqlQuery
 from PySide6.QtGui import QFont
@@ -23,14 +21,7 @@ from PySide6.QtCore import Qt
 from interfaz.pyside6.estilos import ESTILO_PUSH_BUTTON_AGREGAR
 from utilidades.configuraciones import LOGGER
 from interfaz.pyside6.auxiliares import obtener_conexion
-
-
-class _AlineacionDerechaDelegate(QStyledItemDelegate):
-    def initStyleOption(self, option: QStyleOptionViewItem, index):
-        super().initStyleOption(option, index)
-        option.displayAlignment = (
-            Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter
-        )
+from interfaz.pyside6.tablas import configurar_menu_contextual, configurar_tabla
 
 
 class MallaCurricular(QWidget):
@@ -93,12 +84,14 @@ class MallaCurricular(QWidget):
         self.modelo.setHeaderData(1, Qt.Orientation.Horizontal, "Asignatura")
         self.modelo.setHeaderData(2, Qt.Orientation.Horizontal, "Semestre")
         self.tabla.setModel(self.modelo)
-        self.tabla.resizeColumnsToContents()
-        self.tabla.setItemDelegateForColumn(2, _AlineacionDerechaDelegate(self.tabla))
-        self.tabla.setSortingEnabled(True)
+        configurar_tabla(self.tabla, (2,))
         self.tabla.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
         self.tabla.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
         self.tabla.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
+        configurar_menu_contextual(
+            self.tabla,
+            (("Asociar asignaturas", self.on_dialogo_asociar),),
+        )
 
     def on_buscar(self, texto: str):
         if self.modelo is None:

@@ -22,6 +22,7 @@ from interfaz.pyside6.estilos import (
 )
 from utilidades.configuraciones import BASE_DATOS_CRONO, LOGGER
 from interfaz.pyside6.auxiliares import conectar_modelo
+from interfaz.pyside6.tablas import configurar_menu_contextual, configurar_tabla
 
 
 class Facultades(QWidget):
@@ -58,7 +59,7 @@ class Facultades(QWidget):
 
         # configuramos la tabla
         self.tabla.setModel(self.modelo)
-        self.tabla.resizeColumnsToContents()
+        configurar_tabla(self.tabla)
         # escondemos la primera columna
         self.tabla.setColumnHidden(0, True)
         self.tabla.setColumnHidden(3, True)
@@ -68,6 +69,14 @@ class Facultades(QWidget):
         # selección de una única fila en lugar de celdas por defecto
         self.tabla.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
         self.tabla.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
+        configurar_menu_contextual(
+            self.tabla,
+            (
+                ("Agregar", self.on_dialogo_agregar),
+                ("Editar", self.on_dialogo_editar),
+                ("Eliminar", self.on_dialogo_eliminar),
+            ),
+        )
 
     def _crear(self):
 

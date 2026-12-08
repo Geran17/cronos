@@ -60,16 +60,38 @@ def inicializar_configuracion(sistema: str = SYSTEM_NAME) -> Path:
             )
         # Cambiamos el nombre de la base de datos "cronos.db" a "test_cronos.db"
         BASE_DATOS_CRONO = CONFIG_DIR_APP.joinpath("test_cronos.db")
-        if not BASE_DATOS_CRONO.exists():
-            script_sql = path_script()
-            if not script_sql.is_file():
+        base_nueva = not BASE_DATOS_CRONO.exists()
+        script_sql = path_script()
+        if not script_sql.is_file():
                 raise ValueError(f"No se encontro el script SQL: {script_sql}")
 
-            sql = script_sql.read_text(encoding="utf-8")
-            if sql.strip():
+        sql = script_sql.read_text(encoding="utf-8")
+        if sql.strip():
                 with sqlite3.connect(BASE_DATOS_CRONO) as db:
+                    tabla_actividad = db.execute(
+                        "SELECT 1 FROM sqlite_master "
+                        "WHERE type = 'table' AND name = 'Actividad'"
+                    ).fetchone()
+                    if tabla_actividad is not None:
+                        columnas = {
+                            fila[1] for fila in db.execute("PRAGMA table_info(Actividad)")
+                        }
+                        if "cantidad_adjuntos" not in columnas:
+                            db.execute(
+                                "ALTER TABLE Actividad "
+                                "ADD COLUMN cantidad_adjuntos INTEGER NOT NULL DEFAULT 0 "
+                                "CHECK (cantidad_adjuntos >= 0)"
+                            )
                     db.executescript(sql)
+                    db.execute(
+                        "UPDATE Actividad SET cantidad_adjuntos = ("
+                        "SELECT COUNT(*) FROM ActividadAdjunto "
+                        "WHERE ActividadAdjunto.id_actividad = Actividad.id_actividad)"
+                    )
+        if base_nueva:
                 LOGGER.info("Base de datos creada: %s", BASE_DATOS_CRONO)
+        else:
+                LOGGER.info("Esquema de la base de datos actualizado: %s", BASE_DATOS_CRONO)
     except OSError as error:
         LOGGER.error("No se pudo inicializar la configuracion: %s", error)
         raise ValueError(

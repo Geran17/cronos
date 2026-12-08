@@ -1,24 +1,30 @@
 from PySide6.QtCore import QSettings, Qt
-from PySide6.QtGui import QColor, QFont
+from PySide6.QtGui import QColor, QFont, QPalette
 from PySide6.QtSql import QSqlQuery, QSqlTableModel
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QColorDialog,
     QComboBox,
     QFrame,
+    QDialog,
     QGridLayout,
     QHBoxLayout,
     QLabel,
+    QListWidget,
+    QListWidgetItem,
     QLineEdit,
     QMessageBox,
     QPushButton,
     QTableView,
+    QStyledItemDelegate,
+    QStyleOptionViewItem,
     QTextEdit,
     QVBoxLayout,
     QWidget,
 )
 
 from interfaz.pyside6.auxiliares import conectar_modelo
+from interfaz.pyside6.tablas import configurar_menu_contextual, configurar_tabla
 from interfaz.pyside6.estilos import (
     ESTILO_PUSH_BUTTON_AGREGAR,
     ESTILO_PUSH_BUTTON_EDITAR,
@@ -35,6 +41,53 @@ INDICES_COLUMNAS = {
 }
 PRIORIDADES = ("alta", "media", "baja")
 CLAVE_COLORES = "TiposActividad/colores"
+
+
+class DelegadoColorTipoActividad(QStyledItemDelegate):
+    def __init__(self, modelo: QSqlTableModel, parent=None):
+        super().__init__(parent)
+        self.modelo = modelo
+        self.colores_por_tipo: dict[int, QColor] = {}
+        self.actualizar_colores()
+
+    def actualizar_colores(self):
+        self.colores_por_tipo.clear()
+        configuracion = TiposActividades._crear_configuracion()
+        if configuracion is None:
+            return
+
+        consulta = QSqlQuery(db=self.modelo.database())
+        if not consulta.exec("SELECT id_tipoactividad FROM TipoActividad"):
+            LOGGER.error(
+                "No se pudieron cargar los colores de tipos de actividad: %s",
+                consulta.lastError().text(),
+            )
+            return
+
+        while consulta.next():
+            tipo_id = int(consulta.value("id_tipoactividad"))
+            valor = configuracion.value(f"{CLAVE_COLORES}/{tipo_id}")
+            if valor is None:
+                continue
+            color = QColor(str(valor))
+            if not color.isValid():
+                LOGGER.warning(
+                    "El color guardado para el tipo %s no es válido: %s",
+                    tipo_id,
+                    valor,
+                )
+                continue
+            self.colores_por_tipo[tipo_id] = color
+
+    def initStyleOption(self, option: QStyleOptionViewItem, index):
+        super().initStyleOption(option, index)
+        tipo_id = self.modelo.record(index.row()).value("id_tipoactividad")
+        try:
+            color = self.colores_por_tipo.get(int(tipo_id))
+        except (TypeError, ValueError):
+            color = None
+        if color is not None:
+            option.palette.setColor(QPalette.ColorRole.Text, color)
 
 
 class TiposActividades(QWidget):
@@ -105,12 +158,23 @@ class TiposActividades(QWidget):
             self.modelo.setHeaderData(columna, Qt.Orientation.Horizontal, encabezado)
 
         self.tabla.setModel(self.modelo)
-        self.tabla.resizeColumnsToContents()
+        configurar_tabla(self.tabla)
         self.tabla.setColumnHidden(INDICES_COLUMNAS["id_tipoactividad"], True)
         self.tabla.setColumnHidden(INDICES_COLUMNAS["descripcion"], True)
         self.tabla.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
         self.tabla.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
         self.tabla.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
+        self.tabla.setItemDelegate(
+            DelegadoColorTipoActividad(self.modelo, self.tabla)
+        )
+        configurar_menu_contextual(
+            self.tabla,
+            (
+                ("Agregar", self.on_dialogo_agregar),
+                ("Editar", self.on_dialogo_editar),
+                ("Eliminar", self.on_dialogo_eliminar),
+            ),
+        )
 
     def on_buscar(self, texto: str):
         if self.modelo is None:
@@ -189,6 +253,9 @@ class TiposActividades(QWidget):
                 "Error al actualizar los tipos de actividades: %s",
                 self.modelo.lastError().text(),
             )
+        delegado = self.tabla.itemDelegate()
+        if isinstance(delegado, DelegadoColorTipoActividad):
+            delegado.actualizar_colores()
         self.tabla.clearSelection()
         if error_configuracion is not None:
             QMessageBox.warning(self, "Error", error_configuracion)
@@ -267,9 +334,14 @@ class DialogoTipoActividad(QWidget):
         layout_grid.addWidget(self.combo_prioridad, 2, 1)
 
         layout_grid.addWidget(QLabel("Color *"), 3, 0)
+        layout_color = QHBoxLayout()
         self.button_color = QPushButton("Seleccionar color")
         self.button_color.clicked.connect(self.on_seleccionar_color)
-        layout_grid.addWidget(self.button_color, 3, 1)
+        layout_color.addWidget(self.button_color)
+        self.button_reutilizar_color = QPushButton("Reutilizar color guardado")
+        self.button_reutilizar_color.clicked.connect(self.on_reutilizar_color)
+        layout_color.addWidget(self.button_reutilizar_color)
+        layout_grid.addLayout(layout_color, 3, 1)
 
         layout_grid.addWidget(QLabel("Descripción"), 4, 0)
         self.text_descripcion = QTextEdit()
@@ -317,6 +389,47 @@ class DialogoTipoActividad(QWidget):
             return
         self.color = color
         self._actualizar_vista_color()
+
+    def on_reutilizar_color(self):
+        configuracion = TiposActividades._crear_configuracion()
+        if configuracion is None:
+            QMessageBox.warning(
+                self,
+                "Error",
+                "No se pudo acceder al archivo de configuraciones.",
+            )
+            return
+
+        configuracion.beginGroup(CLAVE_COLORES)
+        colores = []
+        colores_unicos = set()
+        for clave in configuracion.childKeys():
+            valor = configuracion.value(clave)
+            color = QColor(str(valor))
+            if not color.isValid():
+                LOGGER.warning("El color guardado para %s no es válido: %s", clave, valor)
+                continue
+            color_hex = color.name(QColor.NameFormat.HexRgb)
+            if color_hex.casefold() in colores_unicos:
+                continue
+            colores_unicos.add(color_hex.casefold())
+            colores.append(color)
+        configuracion.endGroup()
+
+        if not colores:
+            QMessageBox.information(
+                self,
+                "Sin colores guardados",
+                "Todavía no hay colores guardados para reutilizar.",
+            )
+            return
+
+        dialogo = DialogoColoresGuardados(colores, self)
+        if dialogo.exec() != QDialog.DialogCode.Accepted:
+            return
+        if dialogo.color_seleccionado is not None:
+            self.color = dialogo.color_seleccionado
+            self._actualizar_vista_color()
 
     def _cargar_campos(self):
         if self.fila is None:
@@ -386,6 +499,9 @@ class DialogoTipoActividad(QWidget):
                 "Error al actualizar los tipos de actividades: %s",
                 self.modelo.lastError().text(),
             )
+        delegado = self.tabla.itemDelegate()
+        if isinstance(delegado, DelegadoColorTipoActividad):
+            delegado.actualizar_colores()
         self.tabla.clearSelection()
         if error_configuracion is not None:
             QMessageBox.warning(self, "Error", error_configuracion)
@@ -425,3 +541,51 @@ class DialogoTipoActividad(QWidget):
             error = self.modelo.lastError().text()
         LOGGER.error("%s: %s", mensaje, error)
         QMessageBox.warning(self, "Error", f"{mensaje}: {error}")
+
+
+class DialogoColoresGuardados(QDialog):
+    def __init__(self, colores: list[QColor], parent=None):
+        super().__init__(parent)
+        self.color_seleccionado: QColor | None = None
+        self.setWindowTitle("Reutilizar color guardado")
+        self.resize(320, 300)
+
+        layout = QVBoxLayout(self)
+        layout.addWidget(QLabel("Selecciona uno de los colores guardados:"))
+        self.lista_colores = QListWidget()
+        self.lista_colores.currentRowChanged.connect(self._actualizar_boton)
+        self.lista_colores.itemDoubleClicked.connect(self._aceptar)
+        for color in colores:
+            item = QListWidgetItem(color.name(QColor.NameFormat.HexRgb))
+            item.setData(Qt.ItemDataRole.UserRole, color.name(QColor.NameFormat.HexRgb))
+            item.setBackground(color)
+            item.setForeground(
+                QColor(Qt.GlobalColor.white)
+                if color.lightness() < 128
+                else QColor(Qt.GlobalColor.black)
+            )
+            self.lista_colores.addItem(item)
+        layout.addWidget(self.lista_colores)
+
+        botones = QHBoxLayout()
+        botones.addStretch()
+        self.button_seleccionar = QPushButton("Usar color")
+        self.button_seleccionar.setEnabled(False)
+        self.button_seleccionar.clicked.connect(self._aceptar)
+        botones.addWidget(self.button_seleccionar)
+        button_cancelar = QPushButton("Cancelar")
+        button_cancelar.clicked.connect(self.reject)
+        botones.addWidget(button_cancelar)
+        layout.addLayout(botones)
+
+    def _actualizar_boton(self, fila: int):
+        self.button_seleccionar.setEnabled(fila >= 0)
+
+    def _aceptar(self, *_):
+        item = self.lista_colores.currentItem()
+        if item is None:
+            return
+        color = QColor(str(item.data(Qt.ItemDataRole.UserRole)))
+        if color.isValid():
+            self.color_seleccionado = color
+            self.accept()

@@ -22,6 +22,7 @@ from interfaz.pyside6.estilos import (
 )
 from utilidades.configuraciones import LOGGER
 from interfaz.pyside6.auxiliares import obtener_conexion
+from interfaz.pyside6.tablas import configurar_menu_contextual, configurar_tabla
 
 
 class Prerequisitos(QWidget):
@@ -85,10 +86,14 @@ class Prerequisitos(QWidget):
         self.modelo.setHeaderData(1, Qt.Orientation.Horizontal, "Prerrequisito")
         self.modelo.setHeaderData(2, Qt.Orientation.Horizontal, "Carrera")
         self.tabla.setModel(self.modelo)
-        self.tabla.resizeColumnsToContents()
+        configurar_tabla(self.tabla)
         self.tabla.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
         self.tabla.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
         self.tabla.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
+        configurar_menu_contextual(
+            self.tabla,
+            (("Asociar prerrequisitos", self.on_dialogo_asociar),),
+        )
 
     def on_buscar(self, texto: str):
         if self.modelo is None:

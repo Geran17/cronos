@@ -157,6 +157,7 @@ CREATE TABLE
                 'No Entregada'
             )
         ),
+        cantidad_adjuntos INTEGER NOT NULL DEFAULT 0 CHECK (cantidad_adjuntos >= 0),
         CHECK (
             fecha_inicio IS NULL
             OR fecha_entrega IS NULL
@@ -177,6 +178,63 @@ CREATE TABLE
         plan TEXT,
         FOREIGN KEY (id_carrera) REFERENCES Carrera (id_carrera) ON DELETE CASCADE
     );
+
+-- =========================================================
+-- Organizacion
+-- =========================================================
+CREATE TABLE
+    IF NOT EXISTS Organizacion (
+        id_organizacion INTEGER PRIMARY KEY AUTOINCREMENT,
+        id_actividad INTEGER NOT NULL,
+        ruta_adjunto TEXT NOT NULL,
+        comentario TEXT NULL,
+        FOREIGN KEY (id_actividad) REFERENCES Actividad (id_actividad) ON DELETE CASCADE
+    );
+
+CREATE TABLE
+    IF NOT EXISTS ArchivoAdjunto (
+        id_adjunto INTEGER PRIMARY KEY AUTOINCREMENT,
+        ruta_relativa TEXT NOT NULL UNIQUE,
+        nombre TEXT NOT NULL
+    );
+
+CREATE TABLE
+    IF NOT EXISTS ActividadAdjunto (
+        id_actividad INTEGER NOT NULL,
+        id_adjunto INTEGER NOT NULL,
+        comentario TEXT NOT NULL DEFAULT '',
+        PRIMARY KEY (id_actividad, id_adjunto),
+        FOREIGN KEY (id_actividad) REFERENCES Actividad (id_actividad) ON DELETE CASCADE,
+        FOREIGN KEY (id_adjunto) REFERENCES ArchivoAdjunto (id_adjunto) ON DELETE CASCADE
+    );
+
+CREATE TRIGGER IF NOT EXISTS trg_actividad_adjunto_insert
+AFTER INSERT ON ActividadAdjunto
+BEGIN
+    UPDATE Actividad
+    SET cantidad_adjuntos = cantidad_adjuntos + 1
+    WHERE id_actividad = NEW.id_actividad;
+END;
+
+CREATE TRIGGER IF NOT EXISTS trg_actividad_adjunto_delete
+AFTER DELETE ON ActividadAdjunto
+BEGIN
+    UPDATE Actividad
+    SET cantidad_adjuntos = MAX(cantidad_adjuntos - 1, 0)
+    WHERE id_actividad = OLD.id_actividad;
+END;
+
+CREATE TRIGGER IF NOT EXISTS trg_actividad_adjunto_update
+AFTER UPDATE OF id_actividad ON ActividadAdjunto
+WHEN OLD.id_actividad != NEW.id_actividad
+BEGIN
+    UPDATE Actividad
+    SET cantidad_adjuntos = MAX(cantidad_adjuntos - 1, 0)
+    WHERE id_actividad = OLD.id_actividad;
+    UPDATE Actividad
+    SET cantidad_adjuntos = cantidad_adjuntos + 1
+    WHERE id_actividad = NEW.id_actividad;
+END;
 
 -- =========================================================
 -- Calendarios

@@ -29,6 +29,31 @@ configuración del usuario:
 - macOS: `~/Library/Application Support/cronos`
 - Windows: `%APPDATA%\cronos`
 
+La aplicación recuerda el tamaño y la posición de cada diálogo modal y los
+restaura cuando vuelve a abrirse.
+
+Las tablas ajustan sus columnas al contenido, permiten ordenar desde los
+encabezados y alinean los valores numéricos a la derecha.
+
+## Importar actividades desde CSV
+
+En la vista de actividades, usa **Importar CSV** y selecciona la inscripción a
+la que pertenecen las actividades antes de elegir el archivo. El CSV debe
+incluir los encabezados `titulo` y `tipo`; el tipo puede ser su nombre o sus
+siglas. También admite las columnas opcionales `descripcion`, `fecha_inicio`,
+`fecha_limite`, `fecha_entrega`, `puntaje` y `estado`. Las fechas usan el
+formato `AAAA-MM-DD`; si se indican inicio y límite, los días de desarrollo se
+calculan automáticamente. El diálogo **Agregar y continuar** conserva la
+inscripción y las fechas seleccionadas al guardar cada actividad. El estado
+predeterminado en el CSV es `Pendiente`.
+
+Ejemplo:
+
+```csv
+titulo,tipo,fecha_inicio,fecha_limite,puntaje,estado
+Examen parcial,EX,2025-04-01,2025-04-08,20,Pendiente
+```
+
 ## Pruebas
 
 ```bash

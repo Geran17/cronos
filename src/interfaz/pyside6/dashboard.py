@@ -11,7 +11,8 @@ from PySide6.QtWidgets import (
     QWidget,
     QTabWidget,
     QScrollArea,
-    QPushButton,
+    QTreeWidget,
+    QTreeWidgetItem,
 )
 from PySide6.QtSql import QSqlQuery
 from PySide6.QtCore import QSettings, Qt
@@ -83,8 +84,13 @@ class Dashboard(QWidget):
             )
             self.tab_carreras.addTab(
                 scroll,
-                tab_name,
+                f"🪜 Malla Curricular de {tab_name}",
             )
+
+        self.tab_asignaturas_princ = TarjetaAsignaturasPrincipales()
+        self.tab_carreras.addTab(
+            self.tab_asignaturas_princ, "🌲 Arbol de Asignaturas de las Carreras"
+        )
 
     def _obtener_asignaturas_carrera(self):
         conexion = obtener_conexion()
@@ -218,7 +224,232 @@ class Dashboard(QWidget):
 # │ Tarjetas
 # └──────────────────────────────────────────────────┘
 class TarjetaAsignaturasPrincipales(QWidget):
-    pass
+    def __init__(self):
+        super().__init__()
+
+        # creamos los widgets
+        self._crear_widget()
+
+    def _crear_widget(self):
+        # layouts
+        # --------------------------------------------------
+        layout_main = QVBoxLayout()
+
+        # Widgets
+        # --------------------------------------------------
+        self.tree_asignaturas = QTreeWidget()
+        self._configurar_tree(tree=self.tree_asignaturas)
+        self._cargar_datos_tree(tree=self.tree_asignaturas)
+        primer_nodo = self.tree_asignaturas.topLevelItem(0)
+        if primer_nodo is not None:
+            self.tree_asignaturas.expandItem(primer_nodo)
+        for column in range(self.tree_asignaturas.columnCount()):
+            self.tree_asignaturas.resizeColumnToContents(column)
+        layout_main.addWidget(self.tree_asignaturas)
+
+        # agregamos el layout
+        self.setLayout(layout_main)
+
+    def _configurar_tree(self, tree: QTreeWidget):
+        tree.setColumnCount(9)
+        tree.setHeaderLabels(
+            [
+                'Carrera',
+                'Directos',
+                'Indirectos',
+                'Dependientes',
+                'Directos Apro.',
+                'Indirectos Apro.',
+                'Aprobados',
+                'Proc. Apro.',
+                '',
+            ]
+        )
+        tree.setAlternatingRowColors(True)  # filas alternas (ayuda a leer)
+
+    def _cargar_datos_tree(self, tree: QTreeWidget):
+        datos = self._obtener_consulta()
+
+        if datos is None:
+            return
+
+        carreras: set = set()
+        dato: dict = {}
+
+        for dato in datos:
+            carreras.add(dato.get('carrera', "No regristra carrera"))
+
+        # limpiamos dato
+        dato.clear()
+
+        for carrera in carreras:
+            item_carrera = QTreeWidgetItem()
+            item_carrera.setText(0, carrera)
+            tree.addTopLevelItem(item_carrera)
+            for dato in datos:
+                if dato.get('carrera', "No registra carrera") == carrera:
+                    # obtenemos los datos
+                    asignatura: str = dato.get('asignatura', "Sin asignatura")
+                    directos: int = dato.get('directos', 0)
+                    indirectos: int = dato.get('indirectos', 0)
+                    total_dependientes: int = dato.get('total_dependientes', 0)
+                    directos_aprobados: int = dato.get('directos_aprobados', 0)
+                    indirectos_aprobados: int = dato.get('indirectos_aprobados', 0)
+                    aprobados: int = dato.get('total_aprobados', 0)
+                    pre_directos: str = dato.get('prerequisito_directo', "Sin directos")
+                    pre_indirectos: str = dato.get('prerequisito_indirecto', "Sin indirectos")
+                    # cargamos item: asignatura
+                    item_asignatura = QTreeWidgetItem()
+                    item_asignatura.setText(0, asignatura)
+                    # directos
+                    item_asignatura.setText(1, str(directos))
+                    item_asignatura.setTextAlignment(1, Qt.AlignmentFlag.AlignRight)
+                    # indirectos
+                    item_asignatura.setText(2, str(indirectos))
+                    item_asignatura.setTextAlignment(2, Qt.AlignmentFlag.AlignRight)
+                    # total_dependientes
+                    item_asignatura.setText(3, str(total_dependientes))
+                    item_asignatura.setTextAlignment(3, Qt.AlignmentFlag.AlignRight)
+                    # directos aprobados
+                    item_asignatura.setText(4, str(directos_aprobados))
+                    item_asignatura.setTextAlignment(4, Qt.AlignmentFlag.AlignRight)
+                    # indirectos aprobados
+                    item_asignatura.setText(5, str(indirectos_aprobados))
+                    item_asignatura.setTextAlignment(5, Qt.AlignmentFlag.AlignRight)
+                    # indirectos aprobados
+                    item_asignatura.setText(6, str(aprobados))
+                    item_asignatura.setTextAlignment(6, Qt.AlignmentFlag.AlignRight)
+                    # Porc. Aprb.
+                    item_asignatura.setText(7, f"{str((aprobados**100) // total_dependientes)} %")
+                    item_asignatura.setTextAlignment(7, Qt.AlignmentFlag.AlignCenter)
+                    # Nodos Directos
+                    item_directos = QTreeWidgetItem()
+                    item_directos.setText(0, "Directos")
+                    item_asignatura.addChild(item_directos)
+                    if pre_directos.find("|") != -1:
+                        for directo in pre_directos.split('|'):
+                            item_directo = QTreeWidgetItem()
+                            item_directo.setText(0, directo.strip())
+                            item_directos.addChild(item_directo)
+                    else:
+                        item_directo = QTreeWidgetItem()
+                        item_directo.setText(0, pre_directos.strip())
+                        item_directos.addChild(item_directo)
+                    # Nodos indirectos
+                    item_indirectos = QTreeWidgetItem()
+                    item_indirectos.setText(0, "Indirectos")
+                    item_asignatura.addChild(item_indirectos)
+                    if pre_indirectos.find("|") != -1:
+                        for indirecto in pre_indirectos.split('|'):
+                            item_indirecto = QTreeWidgetItem()
+                            item_indirecto.setText(0, indirecto.strip())
+                            item_indirectos.addChild(item_indirecto)
+                    else:
+                        item_indirecto = QTreeWidgetItem()
+                        item_indirecto.setText(0, pre_indirectos.strip())
+                        item_indirectos.addChild(item_indirecto)
+                    # agregamos la asigantura a la carrera
+                    item_carrera.addChild(item_asignatura)
+
+    def _obtener_consulta(self) -> list | None:
+        datos: list | None = []
+
+        # obtenemos la conexion a la db
+        db = obtener_conexion()
+
+        if db is None:
+            return None
+
+        sql = '''
+            WITH RECURSIVE arbol(id_carrera, id_raiz, id_asignatura, profundidad) AS (
+                -- nivel 1: dependientes directos
+                SELECT p.id_carrera, p.id_prerequisito, p.id_asignatura, 1
+                FROM Prerequisito p
+
+                UNION ALL
+
+                -- niveles ≥ 2: misma carrera obligatoria
+                SELECT ar.id_carrera, ar.id_raiz, p.id_asignatura, ar.profundidad + 1
+                FROM arbol ar
+                INNER JOIN Prerequisito p
+                    ON p.id_prerequisito = ar.id_asignatura
+                AND p.id_carrera      = ar.id_carrera
+                WHERE ar.profundidad < 20
+            ),
+            nodos AS (
+                SELECT id_carrera, id_raiz, id_asignatura, MIN(profundidad) AS prof
+                FROM arbol
+                GROUP BY id_carrera, id_raiz, id_asignatura
+            ),
+            aprobadas AS (
+                SELECT DISTINCT id_asignatura
+                FROM Inscripcion
+                WHERE estado = 'Aprobado'
+            )
+            SELECT
+                c.nombre                                                    AS carrera,
+                pa.codigo                                                   AS codigo,
+                pa.nombre                                                   AS asignatura,
+
+                COUNT(CASE WHEN n.prof = 1 THEN 1 END)                      AS directos,
+                COUNT(CASE WHEN n.prof = 1 AND ap.id_asignatura IS NOT NULL
+                        THEN 1 END)                                      AS directos_aprobados,
+
+                COUNT(CASE WHEN n.prof > 1 THEN 1 END)                      AS indirectos,
+                COUNT(CASE WHEN n.prof > 1 AND ap.id_asignatura IS NOT NULL
+                        THEN 1 END)                                      AS indirectos_aprobados,
+
+                COUNT(*)                                                    AS total_dependientes,
+                COUNT(ap.id_asignatura)                                     AS total_aprobados,
+
+                GROUP_CONCAT(CASE WHEN n.prof = 1 THEN a.nombre END, ' | ') AS prerequisito_directo,
+                GROUP_CONCAT(CASE WHEN n.prof > 1 THEN a.nombre END, ' | ') AS prerequisito_indirecto
+
+            FROM nodos n
+            INNER JOIN Asignatura pa ON pa.id_asignatura = n.id_raiz
+            INNER JOIN Asignatura a  ON a.id_asignatura  = n.id_asignatura
+            INNER JOIN Carrera c     ON c.id_carrera     = n.id_carrera
+            LEFT  JOIN aprobadas ap  ON ap.id_asignatura = n.id_asignatura
+            GROUP BY n.id_carrera, c.nombre, n.id_raiz, pa.codigo, pa.nombre
+            ORDER BY c.nombre, total_dependientes DESC, pa.nombre;
+        '''
+
+        # hacemos la consulta
+        query = QSqlQuery(db=db)
+
+        if not query.exec(sql):
+            LOGGER.error("Error al obtener la consulta: %s", query.lastError().text())
+            return None
+
+        while query.next():
+            dato: dict = {}
+            carrera: str = str(query.value('carrera'))
+            codigo: str = str(query.value('codigo'))
+            asignatura: str = str(query.value('asignatura'))
+            directos: int = int(query.value('directos'))
+            directos_aprobados: int = int(query.value('directos_aprobados'))
+            indirectos: int = int(query.value('indirectos'))
+            indirectos_aprobados: int = int(query.value('indirectos_aprobados'))
+            total_dependientes: int = int(query.value('total_dependientes'))
+            total_aprobados: int = int(query.value('total_aprobados'))
+            prerequisito_directo: str = str(query.value('prerequisito_directo'))
+            prerequisito_indirecto: str = str(query.value('prerequisito_indirecto'))
+            # cargamos los datos
+            dato['carrera'] = carrera
+            dato['codigo'] = codigo
+            dato['asignatura'] = asignatura
+            dato['directos'] = directos
+            dato['directos_aprobados'] = directos_aprobados
+            dato['indirectos'] = indirectos
+            dato['indirectos_aproobados'] = indirectos_aprobados
+            dato['total_dependientes'] = total_dependientes
+            dato['total_aprobados'] = total_aprobados
+            dato['prerequisito_directo'] = prerequisito_directo
+            dato['prerequisito_indirecto'] = prerequisito_indirecto
+            # agregamos a la lista
+            datos.append(dato)
+
+        return datos
 
 
 class TarjetaMallaCurricular(QWidget):
@@ -438,7 +669,7 @@ class TarjetaAsignaturas(QWidget):
 
         # Widgets
         # --------------------------------------------------
-        self.label_titulo = QLabel("Asignaturas")
+        self.label_titulo = QLabel("Asignaturas por Carreras")
         self._setFontTitle(self.label_titulo)
         self.label_titulo.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.layout_grid.addWidget(self.label_titulo, 0, 0, 1, 2)

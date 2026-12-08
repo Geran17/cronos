@@ -1,3 +1,4 @@
+from pathlib import Path
 from PySide6.QtGui import QCloseEvent
 
 from utilidades.configuraciones import (
@@ -7,6 +8,7 @@ from utilidades.configuraciones import (
 )
 from PySide6.QtWidgets import (
     QMainWindow,
+    QApplication,
     QDockWidget,
     QWidget,
     QTabWidget,
@@ -26,6 +28,8 @@ from PySide6.QtWidgets import (
     QPushButton,
     QMessageBox,
     QSpinBox,
+    QFileDialog,
+    QTextEdit,
 )
 from PySide6.QtSql import QSqlQuery
 from PySide6.QtCore import QSettings, Qt
@@ -46,6 +50,7 @@ from interfaz.pyside6.calendario_academico import CalendarioAcademico
 from interfaz.pyside6.calendario_institucional import CalendarioInstitucional
 from interfaz.pyside6.dashboard import Dashboard
 from interfaz.pyside6.auxiliares import obtener_conexion
+from interfaz.pyside6.persistencia_dialogos import PersistenciaGeometriaDialogos
 
 # ==================================================================================================
 # Ventana Principal de la Aplicacion: Cronos
@@ -63,6 +68,11 @@ Version: 1.0
 class MainWindow(QMainWindow):
     def __init__(self):
         super().__init__()
+        aplicacion = QApplication.instance()
+        self.persistencia_dialogos = PersistenciaGeometriaDialogos(self)
+        if aplicacion is not None:
+            aplicacion.installEventFilter(self.persistencia_dialogos)
+
         self.setWindowTitle("Cronos -- Organiza tus actividades de la Facu !!!!")
         self.resize(900, 600)
 
@@ -349,6 +359,15 @@ class DockMenu(QDockWidget):
         )
         self.item_configuraciones.addChild(self.item_duracion_extendida)
 
+        self.item_organizacion = QTreeWidgetItem()
+        self.item_organizacion.setText(0, "🗂️ Organizacion de Archivos")
+        self.item_organizacion.setData(
+            0,
+            Qt.ItemDataRole.UserRole,
+            {"name": "organizacion_archivo"},
+        )
+        self.item_configuraciones.addChild(self.item_organizacion)
+
         font_tree_menu = QFont()
         font_tree_menu.setPointSize(10)
         self.tree_menu.setFont(font_tree_menu)
@@ -444,6 +463,9 @@ class DockMenu(QDockWidget):
             self.dialogo_estudiante = DialogoEstudiante(conexion, self)
             if self.dialogo_estudiante.carga_valida:
                 self.dialogo_estudiante.exec()
+        elif datos['name'] == "organizacion_archivo":
+            self.dialog_organizacion = DialogoOrganizacionArchivos(self)
+            self.dialog_organizacion.exec()
         elif datos['name'] == "webs":
             self.dialogo_webs = SitiosWebs()
             self.dialogo_webs.setWindowModality(Qt.WindowModality.ApplicationModal)
@@ -475,6 +497,102 @@ class DockMenu(QDockWidget):
 # ┌──────────────────────────────────────────────────┐
 # │ Dialogos
 # └──────────────────────────────────────────────────┘
+
+
+class DialogoOrganizacionArchivos(QDialog):
+    def __init__(self, parent: QWidget | None):
+        super().__init__(parent)
+        self.setWindowTitle("Organizacion de Archivos")
+        self.setting = (
+            QSettings(str(CONFIG_CRONO), QSettings.Format.IniFormat)
+            if CONFIG_CRONO is not None
+            else None
+        )
+
+        # cargamos los widgets
+        self._crear_widgets()
+
+    def _crear_widgets(self):
+        # Layouts
+        # --------------------------------------------------
+        layout_main = QVBoxLayout()
+        layout_campos = QHBoxLayout()
+        layout_main.addLayout(layout_campos)
+        layout_info = QVBoxLayout()
+        layout_main.addLayout(layout_info)
+
+        # Widgets
+        # --------------------------------------------------
+
+        self.line_ruta = QLineEdit()
+        self.line_ruta.setPlaceholderText("Selecciona la ubicacion")
+        if self.setting is not None:
+            ruta_guardada = self.setting.value("Organizacion/ruta", "")
+            self.line_ruta.setText(str(ruta_guardada))
+        layout_campos.addWidget(self.line_ruta, stretch=1)
+
+        self.push_buscar = QPushButton("Buscar")
+        self.push_buscar.clicked.connect(self._on_buscar)
+        layout_campos.addWidget(self.push_buscar, stretch=0)
+
+        info: str = """
+        <h4>Ruta de Organizacion</h4>
+        <spam>Seleccione la ruta donde podras organizar los archivos, que adjuntes a tus
+        actividades de las asignaturas, en la que te inscribiste, por ejemplo los materiales de lecturas, tareas que subiste de la actividad para ser evaluadas, ect. Cada actividad estara relacionada con su archivo adjunto</spam>
+        """
+
+        text_info = QTextEdit()
+        text_info.setText(info)
+        text_info.setEnabled(False)
+        layout_info.addWidget(text_info)
+
+        botones = QDialogButtonBox(
+            QDialogButtonBox.StandardButton.Save | QDialogButtonBox.StandardButton.Cancel
+        )
+        botones.accepted.connect(self._guardar)
+        botones.rejected.connect(self.reject)
+
+        layout_main.addWidget(botones)
+
+        self.setLayout(layout_main)
+
+    def _guardar(self):
+        # obtenemos la ruta seleccionada por el usuario
+        ruta = self.line_ruta.text()
+
+        # verificamos que setting no sea none
+        if self.setting is None:
+            mensaje = "No está configurado el archivo de configuraciones."
+            LOGGER.error(mensaje)
+            QMessageBox.warning(self, "Error", mensaje)
+            return
+
+        # verificamos que exista y sea un directorio
+        if Path(ruta).exists() and Path(ruta).is_dir():
+            self.setting.setValue("Organizacion/ruta", ruta)
+            self.setting.sync()
+            if self.setting.status() != QSettings.Status.NoError:
+                mensaje = "No se pudo guardar la ruta de organizacion de archivos."
+                LOGGER.error(mensaje)
+                QMessageBox.warning(self, "Error", mensaje)
+                return
+        else:
+            QMessageBox.warning(
+                self, "Advertencia", "La ruta seleccionada no existe o no es un directorio"
+            )
+            return
+
+        self.accept()
+
+    def _on_buscar(self):
+        ruta = QFileDialog.getExistingDirectory(
+            self,
+            "Seleccionar carpeta",
+            "",  # directorio inicial
+            QFileDialog.Option.ShowDirsOnly | QFileDialog.Option.DontResolveSymlinks,
+        )
+        if ruta:
+            self.line_ruta.setText(f"{ruta}")
 
 
 class DialogoDuracionExtendida(QDialog):
