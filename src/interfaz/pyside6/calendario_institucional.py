@@ -1,3 +1,5 @@
+import csv
+
 from PySide6.QtCore import QDate, Qt
 from PySide6.QtGui import QFont
 from PySide6.QtSql import QSqlQuery, QSqlRelation, QSqlRelationalTableModel
@@ -6,6 +8,7 @@ from PySide6.QtWidgets import (
     QCheckBox,
     QComboBox,
     QDateEdit,
+    QFileDialog,
     QFrame,
     QGridLayout,
     QHBoxLayout,
@@ -20,14 +23,24 @@ from PySide6.QtWidgets import (
 )
 
 from interfaz.pyside6.auxiliares import obtener_conexion
-from interfaz.pyside6.tablas import configurar_menu_contextual, configurar_tabla
+from interfaz.pyside6.tablas import (
+    DelegadoFacultadSiglas,
+    ModeloPaginado,
+    configurar_menu_contextual,
+    configurar_tabla,
+)
 from interfaz.pyside6.estilos import (
     ESTILO_PUSH_BUTTON_AGREGAR,
     ESTILO_PUSH_BUTTON_EDITAR,
     ESTILO_PUSH_BUTTON_ELIMINAR,
 )
-from utilidades.configuraciones import LOGGER
+from interfaz.pyside6.persistencia_archivos import (
+    guardar_ultima_ubicacion,
+    obtener_directorio_inicial,
+)
+from utilidades.configuraciones import CONFIG_CRONO, LOGGER
 
+CLAVE_UBICACION_IMPORTACION = "DialogosArchivos/CalendarioInstitucional/importacion"
 INDICES_COLUMNAS = {
     "id_evento": 0,
     "id_facultad": 1,
@@ -40,6 +53,167 @@ INDICES_COLUMNAS = {
     "observaciones": 8,
     "fecha_registro": 9,
 }
+VALORES_EVENTO_FIJO = {
+    "1": 1,
+    "true": 1,
+    "sí": 1,
+    "si": 1,
+    "yes": 1,
+    "0": 0,
+    "false": 0,
+    "no": 0,
+}
+
+
+def _convertir_a_entero(valor: object) -> int:
+    if isinstance(valor, int):
+        return valor
+    if isinstance(valor, str):
+        return int(valor)
+    raise TypeError(
+        f"Se esperaba un entero o texto numérico, se recibió {type(valor).__name__}."
+    )
+
+
+def _leer_calendario_institucional_csv(ruta: str) -> list[dict[str, object]]:
+    with open(ruta, encoding="utf-8-sig", newline="") as archivo:
+        muestra = archivo.read(8192)
+        if not muestra.strip():
+            raise ValueError("El archivo CSV está vacío.")
+        archivo.seek(0)
+        try:
+            dialecto = csv.Sniffer().sniff(muestra, delimiters=",;")
+        except csv.Error as error:
+            raise ValueError("No se pudo detectar el separador del archivo CSV.") from error
+
+        lector = csv.DictReader(archivo, dialect=dialecto)
+        if not lector.fieldnames:
+            raise ValueError("El CSV debe incluir encabezados.")
+
+        encabezados = [encabezado.strip().casefold() for encabezado in lector.fieldnames]
+        if len(set(encabezados)) != len(encabezados):
+            raise ValueError("El CSV contiene encabezados duplicados.")
+        columnas = dict(zip(encabezados, lector.fieldnames))
+        requeridas = {"facultad", "fecha_inicio", "descripcion", "tipo_evento"}
+        if not requeridas.issubset(columnas):
+            faltantes = ", ".join(sorted(requeridas - columnas.keys()))
+            raise ValueError(f"El CSV debe incluir las columnas: {faltantes}.")
+
+        eventos = []
+        for registro in lector:
+            numero_fila = lector.line_num
+            if None in registro:
+                raise ValueError(
+                    f"La fila {numero_fila} tiene más columnas de las esperadas."
+                )
+            if all(valor is None or not valor.strip() for valor in registro.values()):
+                continue
+
+            fila = {
+                campo: (registro.get(columnas[campo]) or "").strip()
+                for campo in requeridas
+            }
+            for campo in requeridas:
+                if not fila[campo]:
+                    raise ValueError(
+                        f"La fila {numero_fila} debe incluir el campo {campo}."
+                    )
+
+            fecha_inicio = QDate.fromString(
+                str(fila["fecha_inicio"]),
+                Qt.DateFormat.ISODate,
+            )
+            if (
+                not fecha_inicio.isValid()
+                or fecha_inicio.toString(Qt.DateFormat.ISODate) != fila["fecha_inicio"]
+            ):
+                raise ValueError(
+                    f"La fecha de inicio de la fila {numero_fila} debe usar AAAA-MM-DD."
+                )
+
+            fecha_fin_texto = (
+                (registro.get(columnas["fecha_fin"]) or "").strip()
+                if "fecha_fin" in columnas
+                else ""
+            )
+            fecha_fin = None
+            if fecha_fin_texto:
+                fecha_fin = QDate.fromString(fecha_fin_texto, Qt.DateFormat.ISODate)
+                if (
+                    not fecha_fin.isValid()
+                    or fecha_fin.toString(Qt.DateFormat.ISODate) != fecha_fin_texto
+                ):
+                    raise ValueError(
+                        f"La fecha de fin de la fila {numero_fila} debe usar AAAA-MM-DD."
+                    )
+                if fecha_fin < fecha_inicio:
+                    raise ValueError(
+                        f"La fecha de fin de la fila {numero_fila} "
+                        "no puede ser anterior a la fecha de inicio."
+                    )
+
+            fecha_registro_texto = (
+                (registro.get(columnas["fecha_registro"]) or "").strip()
+                if "fecha_registro" in columnas
+                else ""
+            )
+            fecha_registro = None
+            if fecha_registro_texto:
+                fecha_registro = QDate.fromString(
+                    fecha_registro_texto,
+                    Qt.DateFormat.ISODate,
+                )
+                if (
+                    not fecha_registro.isValid()
+                    or fecha_registro.toString(Qt.DateFormat.ISODate)
+                    != fecha_registro_texto
+                ):
+                    raise ValueError(
+                        f"La fecha de registro de la fila {numero_fila} "
+                        "debe usar AAAA-MM-DD."
+                    )
+
+            fijo_texto = (
+                (registro.get(columnas["es_fijo"]) or "").strip().casefold()
+                if "es_fijo" in columnas
+                else ""
+            )
+            if fijo_texto and fijo_texto not in VALORES_EVENTO_FIJO:
+                raise ValueError(
+                    f"El campo es_fijo de la fila {numero_fila} "
+                    "debe ser sí/no o 1/0."
+                )
+
+            evento: dict[str, object] = {
+                "numero_fila": numero_fila,
+                "facultad": fila["facultad"],
+                "fecha_inicio": fecha_inicio.toString(Qt.DateFormat.ISODate),
+                "fecha_fin": fecha_fin.toString(Qt.DateFormat.ISODate) if fecha_fin else None,
+                "descripcion": fila["descripcion"],
+                "tipo_evento": fila["tipo_evento"],
+                "es_fijo": VALORES_EVENTO_FIJO.get(fijo_texto, 0),
+                "estado": (
+                    (registro.get(columnas["estado"]) or "").strip()
+                    if "estado" in columnas
+                    else ""
+                )
+                or "Activo",
+                "observaciones": (
+                    (registro.get(columnas["observaciones"]) or "").strip() or None
+                    if "observaciones" in columnas
+                    else None
+                ),
+                "fecha_registro": (
+                    fecha_registro.toString(Qt.DateFormat.ISODate)
+                    if fecha_registro
+                    else None
+                ),
+            }
+            eventos.append(evento)
+
+        if not eventos:
+            raise ValueError("El CSV no contiene eventos institucionales para importar.")
+        return eventos
 
 
 class CalendarioInstitucional(QWidget):
@@ -48,6 +222,7 @@ class CalendarioInstitucional(QWidget):
 
         conexion = obtener_conexion()
         self.modelo: QSqlRelationalTableModel | None = None
+        self.modelo_paginado = ModeloPaginado(self)
         if conexion is not None:
             self.modelo = QSqlRelationalTableModel(db=conexion)
 
@@ -79,6 +254,13 @@ class CalendarioInstitucional(QWidget):
         self.line_buscar.textChanged.connect(self.on_buscar)
         layout_operaciones.addWidget(self.line_buscar)
 
+        self.push_importar = QPushButton("Importar CSV")
+        self.push_importar.clicked.connect(self.on_importar_csv)
+        self.push_importar.setToolTip(
+            "Importa eventos institucionales desde un archivo CSV"
+        )
+        layout_operaciones.addWidget(self.push_importar)
+
         self.push_agregar = QPushButton("Agregar")
         self.push_agregar.clicked.connect(self.on_dialogo_agregar)
         self.push_agregar.setToolTip("Agrega un evento al calendario institucional")
@@ -97,8 +279,34 @@ class CalendarioInstitucional(QWidget):
         self.push_eliminar.setStyleSheet(ESTILO_PUSH_BUTTON_ELIMINAR)
         layout_operaciones.addWidget(self.push_eliminar)
 
+        layout_filtros = QHBoxLayout()
+        layout_main.addLayout(layout_filtros)
+        layout_filtros.addWidget(QLabel("Año"))
+        self.combo_filtro_anio = QComboBox()
+        self.combo_filtro_anio.addItem("Todos", userData="*")
+        self.combo_filtro_anio.currentIndexChanged.connect(
+            lambda _indice: self._aplicar_filtros()
+        )
+        layout_filtros.addWidget(self.combo_filtro_anio)
+        layout_filtros.addStretch()
+
         self.tabla = QTableView()
         layout_tabla.addWidget(self.tabla)
+        layout_paginacion = QHBoxLayout()
+        layout_tabla.addLayout(layout_paginacion)
+        self.button_pagina_anterior = QPushButton("Anterior")
+        self.button_pagina_anterior.clicked.connect(
+            lambda: self._cambiar_pagina(-1)
+        )
+        layout_paginacion.addWidget(self.button_pagina_anterior)
+        self.label_pagina = QLabel("Página 1 de 1")
+        layout_paginacion.addWidget(self.label_pagina)
+        self.button_pagina_siguiente = QPushButton("Siguiente")
+        self.button_pagina_siguiente.clicked.connect(
+            lambda: self._cambiar_pagina(1)
+        )
+        layout_paginacion.addWidget(self.button_pagina_siguiente)
+        layout_paginacion.addStretch()
         self.setLayout(layout_main)
 
     def configurar_tabla(self):
@@ -134,16 +342,31 @@ class CalendarioInstitucional(QWidget):
         for columna, encabezado in enumerate(encabezados):
             self.modelo.setHeaderData(columna, Qt.Orientation.Horizontal, encabezado)
 
-        self.tabla.setModel(self.modelo)
+        self.modelo_paginado.setSourceModel(self.modelo)
+        self.tabla.setModel(self.modelo_paginado)
         configurar_tabla(self.tabla, (INDICES_COLUMNAS["es_fijo"],))
+        self.tabla.setItemDelegateForColumn(
+            INDICES_COLUMNAS["id_facultad"],
+            DelegadoFacultadSiglas(
+                self.modelo,
+                "Calendario_Institucional",
+                "id_evento",
+                self.tabla,
+            ),
+        )
         self.tabla.setColumnHidden(INDICES_COLUMNAS["id_evento"], True)
         self.tabla.setColumnHidden(INDICES_COLUMNAS["observaciones"], True)
         self.tabla.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
         self.tabla.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
         self.tabla.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
+        self.modelo.modelReset.connect(self._actualizar_paginacion)
+        self.modelo.modelReset.connect(self._cargar_anios)
+        self._cargar_anios()
+        self._actualizar_paginacion()
         configurar_menu_contextual(
             self.tabla,
             (
+                ("Importar CSV", self.on_importar_csv),
                 ("Agregar", self.on_dialogo_agregar),
                 ("Editar", self.on_dialogo_editar),
                 ("Eliminar", self.on_dialogo_eliminar),
@@ -151,13 +374,49 @@ class CalendarioInstitucional(QWidget):
         )
 
     def on_buscar(self, texto: str):
+        if self.line_buscar.text() != texto:
+            self.line_buscar.blockSignals(True)
+            self.line_buscar.setText(texto)
+            self.line_buscar.blockSignals(False)
+        self._aplicar_filtros(texto)
+
+    def _cargar_anios(self):
+        if self.modelo is None:
+            return
+        anio_actual = self.combo_filtro_anio.currentData()
+        self.combo_filtro_anio.blockSignals(True)
+        self.combo_filtro_anio.clear()
+        self.combo_filtro_anio.addItem("Todos", userData="*")
+        consulta = QSqlQuery(db=self.modelo.database())
+        if not consulta.exec(
+            "SELECT DISTINCT substr(fecha_inicio, 1, 4) AS anio "
+            "FROM Calendario_Institucional ORDER BY anio DESC"
+        ):
+            LOGGER.error(
+                "No se pudieron cargar los años del calendario institucional: %s",
+                consulta.lastError().text(),
+            )
+        else:
+            while consulta.next():
+                anio = str(consulta.value("anio") or "")
+                if anio:
+                    self.combo_filtro_anio.addItem(anio, userData=anio)
+        indice = self.combo_filtro_anio.findData(anio_actual)
+        self.combo_filtro_anio.setCurrentIndex(indice if indice >= 0 else 0)
+        self.combo_filtro_anio.blockSignals(False)
+
+    def _aplicar_filtros(self, texto: str | None = None):
         if self.modelo is None:
             return
 
-        patron = texto.replace("'", "''")
+        patron = (texto if texto is not None else self.line_buscar.text()).replace(
+            "'",
+            "''",
+        )
+        condiciones = []
         if patron:
             patron = f"'%{patron}%'"
-            self.modelo.setFilter(
+            condiciones.append(
                 "Calendario_Institucional.id_facultad IN ("
                 "SELECT id_facultad FROM Facultad "
                 f"WHERE nombre LIKE {patron} OR siglas LIKE {patron}) "
@@ -169,8 +428,14 @@ class CalendarioInstitucional(QWidget):
                 f"OR Calendario_Institucional.observaciones LIKE {patron} "
                 f"OR Calendario_Institucional.fecha_registro LIKE {patron}"
             )
-        else:
-            self.modelo.setFilter("")
+        anio = self.combo_filtro_anio.currentData()
+        if anio not in (None, "*"):
+            anio_sql = str(anio).replace("'", "''")
+            condiciones.append(
+                "substr(Calendario_Institucional.fecha_inicio, 1, 4) = "
+                f"'{anio_sql}'"
+            )
+        self.modelo.setFilter(" AND ".join(f"({condicion})" for condicion in condiciones))
 
         if not self.modelo.select():
             LOGGER.error(
@@ -178,7 +443,42 @@ class CalendarioInstitucional(QWidget):
                 self.modelo.lastError().text(),
             )
         else:
-            self.tabla.resizeColumnsToContents()
+            self.modelo_paginado.establecer_pagina(0)
+            self._actualizar_paginacion()
+
+    def _cantidad_paginas(self) -> int:
+        if self.modelo is None:
+            return 1
+        return max(
+            1,
+            (
+                self.modelo.rowCount() + self.modelo_paginado.tamano_pagina - 1
+            )
+            // self.modelo_paginado.tamano_pagina,
+        )
+
+    def _actualizar_paginacion(self, *_):
+        paginas = self._cantidad_paginas()
+        self.modelo_paginado.establecer_pagina(
+            min(self.modelo_paginado.pagina, paginas - 1)
+        )
+        cantidad = self.modelo.rowCount() if self.modelo is not None else 0
+        self.label_pagina.setText(
+            f"Página {self.modelo_paginado.pagina + 1} de {paginas} "
+            f"({cantidad} registros)"
+        )
+        self.button_pagina_anterior.setEnabled(self.modelo_paginado.pagina > 0)
+        self.button_pagina_siguiente.setEnabled(
+            self.modelo_paginado.pagina + 1 < paginas
+        )
+
+    def _cambiar_pagina(self, desplazamiento: int):
+        pagina = self.modelo_paginado.pagina + desplazamiento
+        if not 0 <= pagina < self._cantidad_paginas():
+            return
+        self.modelo_paginado.establecer_pagina(pagina)
+        self.tabla.clearSelection()
+        self._actualizar_paginacion()
 
     def on_dialogo_agregar(self):
         if self.modelo is None:
@@ -186,6 +486,165 @@ class CalendarioInstitucional(QWidget):
         self.dialog = DialogoCalendarioInstitucional(self.modelo, self.tabla)
         self.dialog.setWindowModality(Qt.WindowModality.ApplicationModal)
         self.dialog.show()
+
+    def on_importar_csv(self):
+        if self.modelo is None:
+            return
+
+        ruta, _ = QFileDialog.getOpenFileName(
+            self,
+            "Importar calendario institucional desde CSV",
+            obtener_directorio_inicial(CONFIG_CRONO, CLAVE_UBICACION_IMPORTACION),
+            "Archivos CSV (*.csv);;Todos los archivos (*)",
+        )
+        if not ruta:
+            return
+        guardar_ultima_ubicacion(
+            CONFIG_CRONO,
+            CLAVE_UBICACION_IMPORTACION,
+            ruta,
+        )
+
+        try:
+            eventos = _leer_calendario_institucional_csv(ruta)
+        except (OSError, UnicodeError, csv.Error, ValueError) as error:
+            LOGGER.error("Error al leer el CSV del calendario institucional: %s", error)
+            QMessageBox.warning(self, "Error al importar", str(error))
+            return
+
+        facultades_por_clave: dict[str, set[int]] = {}
+        consulta_facultades = QSqlQuery(db=self.modelo.database())
+        if not consulta_facultades.exec(
+            "SELECT id_facultad, nombre, siglas FROM Facultad"
+        ):
+            error = consulta_facultades.lastError().text()
+            LOGGER.error("No se pudieron cargar las facultades: %s", error)
+            QMessageBox.warning(self, "Error al importar", error)
+            return
+        while consulta_facultades.next():
+            facultad_id = _convertir_a_entero(
+                consulta_facultades.value("id_facultad")
+            )
+            for etiqueta in (
+                consulta_facultades.value("nombre"),
+                consulta_facultades.value("siglas"),
+            ):
+                clave = str(etiqueta or "").strip().casefold()
+                if clave:
+                    facultades_por_clave.setdefault(clave, set()).add(facultad_id)
+
+        for evento in eventos:
+            nombre_facultad = str(evento["facultad"])
+            ids_facultad = facultades_por_clave.get(
+                nombre_facultad.casefold(),
+                set(),
+            )
+            numero_fila = evento["numero_fila"]
+            if not ids_facultad:
+                QMessageBox.warning(
+                    self,
+                    "Error al importar",
+                    f"No existe la facultad «{nombre_facultad}» (fila {numero_fila}).",
+                )
+                return
+            if len(ids_facultad) > 1:
+                QMessageBox.warning(
+                    self,
+                    "Error al importar",
+                    f"La facultad «{nombre_facultad}» es ambigua (fila {numero_fila}).",
+                )
+                return
+            evento["id_facultad"] = next(iter(ids_facultad))
+
+        base_datos = self.modelo.database()
+        if not base_datos.transaction():
+            error = base_datos.lastError().text()
+            LOGGER.error(
+                "No se pudo iniciar la importación del calendario institucional: %s",
+                error,
+            )
+            QMessageBox.warning(self, "Error al importar", error)
+            return
+
+        consulta = QSqlQuery(db=base_datos)
+        if not consulta.prepare(
+            "INSERT INTO Calendario_Institucional "
+            "(id_facultad, fecha_inicio, fecha_fin, descripcion, tipo_evento, "
+            "es_fijo, estado, observaciones, fecha_registro) "
+            "VALUES (:id_facultad, :fecha_inicio, :fecha_fin, :descripcion, "
+            ":tipo_evento, :es_fijo, :estado, :observaciones, :fecha_registro)"
+        ):
+            base_datos.rollback()
+            error = consulta.lastError().text()
+            LOGGER.error(
+                "No se pudo preparar la importación del calendario institucional: %s",
+                error,
+            )
+            QMessageBox.warning(self, "Error al importar", error)
+            return
+
+        for evento in eventos:
+            valores = {
+                ":id_facultad": evento["id_facultad"],
+                ":fecha_inicio": evento["fecha_inicio"],
+                ":fecha_fin": evento["fecha_fin"],
+                ":descripcion": evento["descripcion"],
+                ":tipo_evento": evento["tipo_evento"],
+                ":es_fijo": evento["es_fijo"],
+                ":estado": evento["estado"],
+                ":observaciones": evento["observaciones"],
+                ":fecha_registro": evento["fecha_registro"],
+            }
+            for campo, valor in valores.items():
+                consulta.bindValue(campo, valor)
+            if not consulta.exec():
+                base_datos.rollback()
+                error = consulta.lastError().text()
+                numero_fila = evento["numero_fila"]
+                LOGGER.error(
+                    "Error al importar la fila %s del calendario institucional: %s",
+                    numero_fila,
+                    error,
+                )
+                QMessageBox.warning(
+                    self,
+                    "Error al importar",
+                    f"No se pudo importar la fila {numero_fila}: {error}",
+                )
+                return
+
+        if not base_datos.commit():
+            base_datos.rollback()
+            error = base_datos.lastError().text()
+            LOGGER.error(
+                "No se pudo confirmar la importación del calendario institucional: %s",
+                error,
+            )
+            QMessageBox.warning(self, "Error al importar", error)
+            return
+
+        self.combo_filtro_anio.setCurrentIndex(0)
+        self.line_buscar.clear()
+        if not self.modelo.select():
+            error = self.modelo.lastError().text()
+            LOGGER.error(
+                "No se pudo actualizar el calendario institucional: %s",
+                error,
+            )
+            QMessageBox.warning(
+                self,
+                "Error",
+                "Se importaron los eventos, pero no se pudo actualizar la tabla: "
+                f"{error}",
+            )
+            return
+
+        self.tabla.resizeColumnsToContents()
+        QMessageBox.information(
+            self,
+            "Importación completada",
+            f"Se importaron {len(eventos)} eventos institucionales.",
+        )
 
     def on_dialogo_editar(self):
         index = self.tabla.currentIndex()
@@ -199,10 +658,11 @@ class CalendarioInstitucional(QWidget):
         if self.modelo is None:
             return
 
+        fila = self.modelo_paginado.mapToSource(index).row()
         self.dialog = DialogoCalendarioInstitucional(
             self.modelo,
             self.tabla,
-            fila=index.row(),
+            fila=fila,
         )
         self.dialog.setWindowModality(Qt.WindowModality.ApplicationModal)
         self.dialog.show()
@@ -227,7 +687,8 @@ class CalendarioInstitucional(QWidget):
         if respuesta != QMessageBox.StandardButton.Yes:
             return
 
-        if not self.modelo.removeRow(index.row()) or not self.modelo.submitAll():
+        fila = self.modelo_paginado.mapToSource(index).row()
+        if not self.modelo.removeRow(fila) or not self.modelo.submitAll():
             error = self.modelo.lastError().text()
             LOGGER.error("Error al eliminar evento institucional: %s", error)
             self.modelo.revertAll()

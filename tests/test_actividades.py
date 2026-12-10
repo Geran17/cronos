@@ -478,6 +478,7 @@ def test_crud_actividad(tmp_path, monkeypatch, aplicacion):
     )
     monkeypatch.setattr(QMessageBox, "information", lambda *args, **kwargs: None)
     page.on_importar_csv()
+    assert settings.value(actividades.CLAVE_UBICACION_IMPORTACION) == str(tmp_path)
     assert page.modelo.rowCount() == 3
     importada = next(
         page.modelo.record(fila)

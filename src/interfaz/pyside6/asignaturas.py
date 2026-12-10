@@ -23,9 +23,15 @@ from interfaz.pyside6.estilos import (
     ESTILO_PUSH_BUTTON_EDITAR,
     ESTILO_PUSH_BUTTON_ELIMINAR,
 )
-from utilidades.configuraciones import LOGGER
 from interfaz.pyside6.auxiliares import conectar_modelo
 from interfaz.pyside6.tablas import configurar_menu_contextual, configurar_tabla
+from interfaz.pyside6.persistencia_archivos import (
+    guardar_ultima_ubicacion,
+    obtener_directorio_inicial,
+)
+from utilidades.configuraciones import CONFIG_CRONO, LOGGER
+
+CLAVE_UBICACION_IMPORTACION = "DialogosArchivos/Asignaturas/importacion"
 
 
 def _leer_asignaturas_csv(ruta: str) -> list[tuple[str, str, float]]:
@@ -197,11 +203,16 @@ class Asignaturas(QWidget):
         ruta, _ = QFileDialog.getOpenFileName(
             self,
             "Importar asignaturas desde CSV",
-            "",
+            obtener_directorio_inicial(CONFIG_CRONO, CLAVE_UBICACION_IMPORTACION),
             "Archivos CSV (*.csv);;Todos los archivos (*)",
         )
         if not ruta:
             return
+        guardar_ultima_ubicacion(
+            CONFIG_CRONO,
+            CLAVE_UBICACION_IMPORTACION,
+            ruta,
+        )
 
         try:
             asignaturas = _leer_asignaturas_csv(ruta)

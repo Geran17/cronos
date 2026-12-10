@@ -6,9 +6,14 @@ from uuid import uuid4
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 import pytest
-from PySide6.QtCore import QDate
+from PySide6.QtCore import QDate, QSettings
 from PySide6.QtSql import QSqlDatabase
-from PySide6.QtWidgets import QApplication, QMessageBox
+from PySide6.QtWidgets import (
+    QApplication,
+    QFileDialog,
+    QMessageBox,
+    QStyleOptionViewItem,
+)
 
 from interfaz.pyside6 import calendario_institucional
 from interfaz.pyside6.calendario_institucional import (
@@ -41,6 +46,8 @@ def test_crud_calendario_institucional(tmp_path, monkeypatch, aplicacion):
     database.setDatabaseName(str(database_path))
     assert database.open(), database.lastError().text()
     monkeypatch.setattr(calendario_institucional, "obtener_conexion", lambda: database)
+    ruta_configuracion = tmp_path / "crono.ini"
+    monkeypatch.setattr(calendario_institucional, "CONFIG_CRONO", ruta_configuracion)
 
     page = CalendarioInstitucional()
     assert page.modelo is not None
@@ -89,6 +96,59 @@ def test_crud_calendario_institucional(tmp_path, monkeypatch, aplicacion):
     page.on_dialogo_eliminar()
     assert page.modelo.rowCount() == 0
 
+    archivo_csv = tmp_path / "calendario-institucional.csv"
+    archivo_csv.write_text(
+        "facultad,fecha_inicio,fecha_fin,descripcion,tipo_evento,"
+        "es_fijo,estado,observaciones,fecha_registro\n"
+        "FC,2026-08-15,2026-08-15,Aniversario,Feriado,sí,Activo,"
+        "Se repite cada año,2026-01-10\n"
+        "Facultad de Ciencias,2027-12-24,,Víspera,Institucional,no,,,\n",
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(
+        QFileDialog,
+        "getOpenFileName",
+        lambda *_args, **_kwargs: (str(archivo_csv), ""),
+    )
+    monkeypatch.setattr(QMessageBox, "information", lambda *_args: None)
+    assert page.push_importar.text() == "Importar CSV"
+    page.on_importar_csv()
+
+    configuracion = QSettings(
+        str(ruta_configuracion),
+        QSettings.Format.IniFormat,
+    )
+    assert configuracion.value(
+        calendario_institucional.CLAVE_UBICACION_IMPORTACION
+    ) == str(tmp_path)
+    assert page.modelo.rowCount() == 2
+    eventos_por_descripcion = {
+        str(page.modelo.record(fila).value("descripcion")): page.modelo.record(fila)
+        for fila in range(page.modelo.rowCount())
+    }
+    assert eventos_por_descripcion["Aniversario"].value("es_fijo") == 1
+    assert eventos_por_descripcion["Aniversario"].value("fecha_registro") == "2026-01-10"
+    assert eventos_por_descripcion["Víspera"].value("es_fijo") == 0
+    assert eventos_por_descripcion["Víspera"].value("estado") == "Activo"
+    assert page.combo_filtro_anio.findData("2026") >= 0
+    assert page.combo_filtro_anio.findData("2027") >= 0
+
+    page.combo_filtro_anio.setCurrentIndex(page.combo_filtro_anio.findData("2027"))
+    assert page.modelo.rowCount() == 1
+    assert page.tabla.model().rowCount() == 1
+    delegado_facultad = page.tabla.itemDelegateForColumn(
+        calendario_institucional.INDICES_COLUMNAS["id_facultad"]
+    )
+    opcion_facultad = QStyleOptionViewItem()
+    delegado_facultad.initStyleOption(
+        opcion_facultad,
+        page.tabla.model().index(
+            0,
+            calendario_institucional.INDICES_COLUMNAS["id_facultad"],
+        ),
+    )
+    assert opcion_facultad.text == "FC"
+
     del dialogo_agregar, dialogo_editar
     page.modelo = None
     page.deleteLater()
@@ -96,3 +156,38 @@ def test_crud_calendario_institucional(tmp_path, monkeypatch, aplicacion):
     database.close()
     del database
     QSqlDatabase.removeDatabase(connection_name)
+
+
+def test_leer_calendario_institucional_csv_valida_booleano_y_fecha(
+    tmp_path,
+):
+    archivo_csv = tmp_path / "calendario.csv"
+    archivo_csv.write_text(
+        "facultad;fecha_inicio;fecha_fin;descripcion;tipo_evento;es_fijo\n"
+        "FC;2026-08-15;;Aniversario;Feriado;Sí\n",
+        encoding="utf-8",
+    )
+
+    eventos = calendario_institucional._leer_calendario_institucional_csv(
+        str(archivo_csv)
+    )
+
+    assert eventos[0]["es_fijo"] == 1
+    assert eventos[0]["fecha_fin"] is None
+    assert eventos[0]["estado"] == "Activo"
+
+
+def test_leer_calendario_institucional_csv_rechaza_booleano_invalido(
+    tmp_path,
+):
+    archivo_csv = tmp_path / "calendario-invalido.csv"
+    archivo_csv.write_text(
+        "facultad,fecha_inicio,descripcion,tipo_evento,es_fijo\n"
+        "FC,2026-08-15,Aniversario,Feriado,anual\n",
+        encoding="utf-8",
+    )
+
+    with pytest.raises(ValueError, match="es_fijo"):
+        calendario_institucional._leer_calendario_institucional_csv(
+            str(archivo_csv)
+        )

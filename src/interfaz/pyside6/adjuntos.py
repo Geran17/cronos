@@ -2,8 +2,8 @@ import shutil
 from pathlib import Path
 from uuid import uuid4
 
-from PySide6.QtCore import QSettings, Qt
-from PySide6.QtGui import QColor
+from PySide6.QtCore import QSettings, QUrl, Qt
+from PySide6.QtGui import QColor, QDesktopServices
 from PySide6.QtSql import QSqlDatabase, QSqlQuery
 from PySide6.QtWidgets import (
     QCheckBox,
@@ -24,9 +24,35 @@ from PySide6.QtWidgets import (
 )
 
 from interfaz.pyside6 import auxiliares
+from interfaz.pyside6.persistencia_archivos import (
+    guardar_ultima_ubicacion,
+    obtener_directorio_inicial,
+)
 from utilidades.configuraciones import CONFIG_CRONO, LOGGER
 
 CLAVE_ULTIMA_UBICACION_ADJUNTOS = "Organizacion/ultima_ubicacion_adjuntos"
+
+
+def _convertir_a_entero(valor: object) -> int:
+    if isinstance(valor, int):
+        return valor
+    if isinstance(valor, str):
+        return int(valor)
+    raise TypeError(
+        f"Se esperaba un entero o texto numérico, se recibió {type(valor).__name__}."
+    )
+
+
+def crear_repositorio_adjuntos(
+    conexion: QSqlDatabase,
+) -> "RepositorioAdjuntos | None":
+    if CONFIG_CRONO is None:
+        return None
+    settings = QSettings(str(CONFIG_CRONO), QSettings.Format.IniFormat)
+    ruta_base = settings.value("Organizacion/ruta", "")
+    if not ruta_base:
+        return None
+    return RepositorioAdjuntos(conexion, Path(str(ruta_base)))
 
 
 class RepositorioAdjuntos:
@@ -47,13 +73,127 @@ class RepositorioAdjuntos:
         while consulta.next():
             adjuntos.append(
                 {
-                    "id": int(consulta.value("id_adjunto")),
+                    "id": _convertir_a_entero(consulta.value("id_adjunto")),
                     "nombre": str(consulta.value("nombre")),
                     "ruta_relativa": str(consulta.value("ruta_relativa")),
                     "comentario": str(consulta.value("comentario") or ""),
                 }
             )
         return adjuntos
+
+    def listar_todos(self) -> list[dict[str, object]]:
+        consulta = self._ejecutar(
+            "SELECT archivo.id_adjunto, archivo.nombre, archivo.ruta_relativa, "
+            "actividad.id_actividad, actividad.titulo AS actividad, "
+            "COALESCE(asignatura.codigo, '') AS codigo_asignatura, "
+            "COALESCE(asignatura.nombre, '') AS asignatura "
+            "FROM ArchivoAdjunto AS archivo "
+            "JOIN ActividadAdjunto AS relacion USING (id_adjunto) "
+            "JOIN Actividad AS actividad USING (id_actividad) "
+            "LEFT JOIN Inscripcion AS inscripcion "
+            "ON inscripcion.id_inscripcion = actividad.id_inscripcion "
+            "LEFT JOIN Asignatura AS asignatura "
+            "ON asignatura.id_asignatura = inscripcion.id_asignatura "
+            "ORDER BY archivo.nombre, actividad.titulo, asignatura.codigo"
+        )
+        adjuntos = []
+        while consulta.next():
+            adjuntos.append(
+                {
+                    "id": _convertir_a_entero(consulta.value("id_adjunto")),
+                    "nombre": str(consulta.value("nombre")),
+                    "ruta_relativa": str(consulta.value("ruta_relativa")),
+                    "id_actividad": _convertir_a_entero(
+                        consulta.value("id_actividad")
+                    ),
+                    "actividad": str(consulta.value("actividad") or ""),
+                    "codigo_asignatura": str(
+                        consulta.value("codigo_asignatura") or ""
+                    ),
+                    "asignatura": str(consulta.value("asignatura") or ""),
+                }
+            )
+        return adjuntos
+
+    def sincronizar_ruta_actividad(self, id_actividad: int):
+        carpeta_destino = self._carpeta_actividad(id_actividad)
+        consulta = self._ejecutar(
+            "SELECT archivo.id_adjunto, archivo.ruta_relativa, archivo.nombre, "
+            "relacion.comentario, "
+            "(SELECT COUNT(*) FROM ActividadAdjunto AS otras "
+            "WHERE otras.id_adjunto = archivo.id_adjunto) AS cantidad_asociaciones "
+            "FROM ActividadAdjunto AS relacion "
+            "JOIN ArchivoAdjunto AS archivo USING (id_adjunto) "
+            "WHERE relacion.id_actividad = ?",
+            (id_actividad,),
+        )
+        adjuntos = []
+        while consulta.next():
+            adjuntos.append(
+                (
+                    _convertir_a_entero(consulta.value("id_adjunto")),
+                    str(consulta.value("ruta_relativa")),
+                    str(consulta.value("nombre")),
+                    str(consulta.value("comentario") or ""),
+                    _convertir_a_entero(consulta.value("cantidad_asociaciones")),
+                )
+            )
+
+        for id_adjunto, ruta_relativa, nombre, comentario, cantidad in adjuntos:
+            origen = self._ruta_absoluta(ruta_relativa)
+            if origen.parent == carpeta_destino:
+                continue
+            if not origen.is_file():
+                continue
+
+            carpeta_destino.mkdir(parents=True, exist_ok=True)
+            destino = self._ruta_adjunto_disponible(carpeta_destino / nombre)
+            ruta_nueva = destino.relative_to(self.directorio_base).as_posix()
+            shutil.copy2(origen, destino)
+            try:
+                if not self.conexion.transaction():
+                    raise RuntimeError(
+                        "No se pudo iniciar la transacción para actualizar la ruta del adjunto."
+                    )
+                if cantidad == 1:
+                    self._ejecutar(
+                        "UPDATE ArchivoAdjunto SET ruta_relativa = ? "
+                        "WHERE id_adjunto = ?",
+                        (ruta_nueva, id_adjunto),
+                    )
+                else:
+                    consulta_existente = self._ejecutar(
+                        "INSERT INTO ArchivoAdjunto (ruta_relativa, nombre) VALUES (?, ?)",
+                        (ruta_nueva, nombre),
+                    )
+                    nuevo_id_adjunto = _convertir_a_entero(
+                        consulta_existente.lastInsertId()
+                    )
+                    self._ejecutar(
+                        "UPDATE ActividadAdjunto SET id_adjunto = ?, comentario = ? "
+                        "WHERE id_actividad = ? AND id_adjunto = ?",
+                        (nuevo_id_adjunto, comentario, id_actividad, id_adjunto),
+                    )
+                self._confirmar_transaccion(
+                    "No se pudo guardar la nueva ruta del adjunto."
+                )
+            except (RuntimeError, ValueError):
+                self.conexion.rollback()
+                destino.unlink(missing_ok=True)
+                raise
+
+            if cantidad == 1:
+                try:
+                    origen.unlink()
+                except OSError as error:
+                    LOGGER.error(
+                        "No se pudo quitar el archivo adjunto de su ruta anterior %s: %s",
+                        origen,
+                        error,
+                    )
+                    raise RuntimeError(
+                        f"Se actualizó el adjunto, pero no se pudo borrar su archivo anterior: {origen}"
+                    ) from error
 
     def agregar(
         self,
@@ -93,13 +233,13 @@ class RepositorioAdjuntos:
                 (ruta_relativa,),
             )
             if consulta.next():
-                id_adjunto = int(consulta.value("id_adjunto"))
+                id_adjunto = _convertir_a_entero(consulta.value("id_adjunto"))
             else:
                 consulta = self._ejecutar(
                     "INSERT INTO ArchivoAdjunto (ruta_relativa, nombre) VALUES (?, ?)",
                     (ruta_relativa, destino.name),
                 )
-                id_adjunto = int(consulta.lastInsertId())
+                id_adjunto = _convertir_a_entero(consulta.lastInsertId())
             self._asociar(id_actividad, id_adjunto)
             self._confirmar_transaccion("No se pudo guardar el adjunto.")
             return id_adjunto
@@ -222,6 +362,10 @@ class RepositorioAdjuntos:
         ruta_relativa, _ = self._obtener_ruta_y_nombre(id_adjunto)
         return self._ruta_absoluta(ruta_relativa).is_file()
 
+    def ruta_archivo(self, id_adjunto: int) -> Path:
+        ruta_relativa, _ = self._obtener_ruta_y_nombre(id_adjunto)
+        return self._ruta_absoluta(ruta_relativa)
+
     def eliminar_asociacion(self, id_actividad: int, id_adjunto: int):
         relacion = self._ejecutar(
             "SELECT 1 FROM ActividadAdjunto "
@@ -242,7 +386,7 @@ class RepositorioAdjuntos:
             (id_adjunto,),
         )
         conteo.next()
-        es_ultimo = int(conteo.value("cantidad")) == 1
+        es_ultimo = _convertir_a_entero(conteo.value("cantidad")) == 1
         archivo = self._ruta_absoluta(ruta_relativa)
         temporal = archivo.with_name(f".{archivo.name}.eliminando-{uuid4().hex}")
 
@@ -329,6 +473,25 @@ class RepositorioAdjuntos:
                 return candidata
             numero += 1
 
+    def _ruta_adjunto_disponible(self, ruta: Path) -> Path:
+        numero = 1
+        while True:
+            candidata = (
+                ruta
+                if numero == 1
+                else ruta.with_name(f"{ruta.stem} ({numero}){ruta.suffix}")
+            )
+            numero += 1
+            if candidata.exists():
+                continue
+            relativa = candidata.relative_to(self.directorio_base).as_posix()
+            consulta = self._ejecutar(
+                "SELECT 1 FROM ArchivoAdjunto WHERE ruta_relativa = ?",
+                (relativa,),
+            )
+            if not consulta.next():
+                return candidata
+
     def _ejecutar(self, sql: str, valores: tuple = ()) -> QSqlQuery:
         consulta = QSqlQuery(self.conexion)
         if not consulta.prepare(sql):
@@ -392,6 +555,9 @@ class DialogoAdjuntos(QDialog):
         self.boton_copiar = QPushButton("Copiar a carpeta…")
         self.boton_copiar.clicked.connect(self._copiar)
         layout_acciones.addWidget(self.boton_copiar)
+        self.boton_abrir = QPushButton("Abrir")
+        self.boton_abrir.clicked.connect(self._abrir)
+        layout_acciones.addWidget(self.boton_abrir)
         self.boton_localizar = QPushButton("Localizar archivo…")
         self.boton_localizar.clicked.connect(self._localizar)
         layout_acciones.addWidget(self.boton_localizar)
@@ -412,7 +578,7 @@ class DialogoAdjuntos(QDialog):
         layout_principal.addWidget(botones_dialogo)
 
         for actividad in actividades:
-            id_actividad = int(actividad["id"])
+            id_actividad = _convertir_a_entero(actividad["id"])
             titulo = str(actividad.get("titulo") or "")
             boton = QRadioButton(f"{titulo} (#{id_actividad})")
             boton.toggled.connect(
@@ -429,13 +595,7 @@ class DialogoAdjuntos(QDialog):
         self._actualizar_acciones()
 
     def _crear_repositorio(self, conexion: QSqlDatabase) -> RepositorioAdjuntos | None:
-        if CONFIG_CRONO is None:
-            return None
-        settings = QSettings(str(CONFIG_CRONO), QSettings.Format.IniFormat)
-        ruta_base = settings.value("Organizacion/ruta", "")
-        if not ruta_base:
-            return None
-        return RepositorioAdjuntos(conexion, Path(str(ruta_base)))
+        return crear_repositorio_adjuntos(conexion)
 
     def _actividad_actual(self) -> int | None:
         for id_actividad, boton in self.botones_actividad.items():
@@ -447,26 +607,37 @@ class DialogoAdjuntos(QDialog):
         fila = self.tabla.currentRow()
         if fila < 0:
             return None
-        valor = self.tabla.item(fila, 0).data(Qt.ItemDataRole.UserRole)
-        return int(valor) if valor is not None else None
+        item = self.tabla.item(fila, 0)
+        if item is None:
+            return None
+        valor = item.data(Qt.ItemDataRole.UserRole)
+        return _convertir_a_entero(valor) if valor is not None else None
 
     def _cargar_adjuntos(self, id_actividad: int):
         self.tabla.setRowCount(0)
-        if self.repositorio is None:
+        repositorio = self.repositorio
+        if repositorio is None:
             self._actualizar_acciones()
             return
         try:
-            adjuntos = self.repositorio.listar(id_actividad)
-        except RuntimeError as error:
+            repositorio.sincronizar_ruta_actividad(id_actividad)
+            adjuntos = repositorio.listar(id_actividad)
+        except (OSError, RuntimeError, ValueError) as error:
             self._mostrar_error("No se pudieron cargar los adjuntos", error)
-            return
+            try:
+                adjuntos = repositorio.listar(id_actividad)
+            except RuntimeError as error_listar:
+                self._mostrar_error("No se pudieron cargar los adjuntos", error_listar)
+                return
         for adjunto in adjuntos:
             fila = self.tabla.rowCount()
             self.tabla.insertRow(fila)
             item_nombre = QTableWidgetItem(str(adjunto["nombre"]))
             item_nombre.setData(Qt.ItemDataRole.UserRole, adjunto["id"])
             item_nombre.setToolTip(str(adjunto["ruta_relativa"]))
-            if not self.repositorio.archivo_existe(int(adjunto["id"])):
+            if not repositorio.archivo_existe(
+                _convertir_a_entero(adjunto["id"])
+            ):
                 item_nombre.setForeground(QColor("red"))
                 item_nombre.setToolTip(
                     f"Archivo no encontrado: {adjunto['ruta_relativa']}"
@@ -515,21 +686,14 @@ class DialogoAdjuntos(QDialog):
             self._mostrar_error("Algunos archivos no se pudieron agregar", "\n".join(errores))
 
     def _directorio_inicial_selector(self) -> str:
-        if CONFIG_CRONO is not None:
-            configuracion = QSettings(str(CONFIG_CRONO), QSettings.Format.IniFormat)
-            ultima_ubicacion = configuracion.value(CLAVE_ULTIMA_UBICACION_ADJUNTOS)
-            if ultima_ubicacion:
-                directorio = Path(str(ultima_ubicacion)).expanduser()
-                if directorio.is_dir():
-                    return str(directorio)
-                LOGGER.warning(
-                    "La última ubicación de adjuntos no existe: %s",
-                    directorio,
-                )
-
-        if self.repositorio is not None and self.repositorio.directorio_base.is_dir():
-            return str(self.repositorio.directorio_base)
-        return str(Path.home())
+        directorio_predeterminado = (
+            self.repositorio.directorio_base if self.repositorio is not None else None
+        )
+        return obtener_directorio_inicial(
+            CONFIG_CRONO,
+            CLAVE_ULTIMA_UBICACION_ADJUNTOS,
+            directorio_predeterminado,
+        )
 
     def _guardar_ultima_ubicacion(self, ruta_archivo: str):
         if CONFIG_CRONO is None:
@@ -562,7 +726,7 @@ class DialogoAdjuntos(QDialog):
         destinos = [
             actividad
             for actividad in self.actividades
-            if int(actividad["id"]) != id_actividad
+            if _convertir_a_entero(actividad["id"]) != id_actividad
         ]
         if not destinos:
             QMessageBox.information(
@@ -581,7 +745,7 @@ class DialogoAdjuntos(QDialog):
                 f"{actividad.get('titulo') or 'Actividad'} (#{actividad['id']})"
             )
             layout.addWidget(check)
-            checks.append((check, int(actividad["id"])))
+            checks.append((check, _convertir_a_entero(actividad["id"])))
         botones = QDialogButtonBox(
             QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel
         )
@@ -602,9 +766,20 @@ class DialogoAdjuntos(QDialog):
         id_adjunto = self._adjunto_actual()
         if id_adjunto is None or self.repositorio is None:
             return
-        directorio = QFileDialog.getExistingDirectory(self, "Copiar adjunto a una carpeta")
+        clave_ubicacion_copiar = "DialogosArchivos/Adjuntos/copiar"
+        directorio = QFileDialog.getExistingDirectory(
+            self,
+            "Copiar adjunto a una carpeta",
+            obtener_directorio_inicial(CONFIG_CRONO, clave_ubicacion_copiar),
+        )
         if not directorio:
             return
+        guardar_ultima_ubicacion(
+            CONFIG_CRONO,
+            clave_ubicacion_copiar,
+            directorio,
+            es_directorio=True,
+        )
         try:
             ruta = self.repositorio.copiar_a(id_adjunto, Path(directorio))
             QMessageBox.information(self, "Archivo copiado", f"Se copió el archivo a:\n{ruta}")
@@ -615,23 +790,47 @@ class DialogoAdjuntos(QDialog):
         id_adjunto = self._adjunto_actual()
         if id_adjunto is None or self.repositorio is None:
             return
+        id_actividad = self._actividad_actual()
+        if id_actividad is None:
+            return
         ruta, _ = QFileDialog.getOpenFileName(
             self,
             "Localizar archivo adjunto",
+            self._directorio_inicial_selector(),
         )
         if not ruta:
             return
+        self._guardar_ultima_ubicacion(ruta)
         try:
             self.repositorio.localizar(id_adjunto, Path(ruta))
-            self._cargar_adjuntos(self._actividad_actual())
+            self._cargar_adjuntos(id_actividad)
         except (OSError, RuntimeError, ValueError) as error:
             self._mostrar_error("No se pudo localizar el archivo", error)
+
+    def _abrir(self):
+        id_adjunto = self._adjunto_actual()
+        if id_adjunto is None or self.repositorio is None:
+            return
+        try:
+            ruta = self.repositorio.ruta_archivo(id_adjunto)
+            if not ruta.is_file():
+                raise ValueError(f"No se encontró el archivo adjunto: {ruta}")
+            if not QDesktopServices.openUrl(QUrl.fromLocalFile(str(ruta))):
+                raise RuntimeError(
+                    "El sistema no pudo abrir el archivo con una aplicación asociada."
+                )
+        except (OSError, RuntimeError, ValueError) as error:
+            self._mostrar_error("No se pudo abrir el archivo", error)
 
     def _renombrar(self):
         id_adjunto = self._adjunto_actual()
         if id_adjunto is None or self.repositorio is None:
             return
-        nombre_actual = self.tabla.item(self.tabla.currentRow(), 0).text()
+        id_actividad = self._actividad_actual()
+        item_nombre = self.tabla.item(self.tabla.currentRow(), 0)
+        if id_actividad is None or item_nombre is None:
+            return
+        nombre_actual = item_nombre.text()
         nombre, aceptado = QInputDialog.getText(
             self,
             "Renombrar adjunto",
@@ -642,7 +841,7 @@ class DialogoAdjuntos(QDialog):
             return
         try:
             self.repositorio.renombrar(id_adjunto, nombre)
-            self._cargar_adjuntos(self._actividad_actual())
+            self._cargar_adjuntos(id_actividad)
         except (OSError, RuntimeError, ValueError) as error:
             self._mostrar_error("No se pudo renombrar el adjunto", error)
 
@@ -651,7 +850,10 @@ class DialogoAdjuntos(QDialog):
         id_adjunto = self._adjunto_actual()
         if id_actividad is None or id_adjunto is None or self.repositorio is None:
             return
-        comentario_actual = self.tabla.item(self.tabla.currentRow(), 1).text()
+        item_comentario = self.tabla.item(self.tabla.currentRow(), 1)
+        if item_comentario is None:
+            return
+        comentario_actual = item_comentario.text()
         comentario, aceptado = QInputDialog.getMultiLineText(
             self,
             "Comentario del adjunto",
@@ -689,18 +891,21 @@ class DialogoAdjuntos(QDialog):
     def _actualizar_acciones(self):
         actividad_actual = self._actividad_actual()
         adjunto_seleccionado = self._adjunto_actual() is not None
-        hay_repositorio = self.repositorio is not None
+        repositorio = self.repositorio
+        hay_repositorio = repositorio is not None
         self.boton_agregar.setEnabled(hay_repositorio and actividad_actual is not None)
         self.boton_clonar.setEnabled(hay_repositorio and adjunto_seleccionado)
         archivo_presente = False
-        if hay_repositorio and adjunto_seleccionado:
+        id_adjunto = self._adjunto_actual()
+        if repositorio is not None and id_adjunto is not None:
             try:
-                archivo_presente = self.repositorio.archivo_existe(
-                    self._adjunto_actual()
-                )
+                archivo_presente = repositorio.archivo_existe(id_adjunto)
             except (RuntimeError, ValueError) as error:
                 self._mostrar_error("No se pudo verificar el archivo", error)
         self.boton_copiar.setEnabled(
+            hay_repositorio and adjunto_seleccionado and archivo_presente
+        )
+        self.boton_abrir.setEnabled(
             hay_repositorio and adjunto_seleccionado and archivo_presente
         )
         self.boton_localizar.setEnabled(

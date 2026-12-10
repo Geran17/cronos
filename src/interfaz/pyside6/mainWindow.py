@@ -1,5 +1,5 @@
 from pathlib import Path
-from PySide6.QtGui import QCloseEvent
+from PySide6.QtGui import QAction, QCloseEvent, QFont
 
 from utilidades.configuraciones import (
     CONFIG_CRONO,
@@ -33,7 +33,6 @@ from PySide6.QtWidgets import (
 )
 from PySide6.QtSql import QSqlQuery
 from PySide6.QtCore import QSettings, Qt
-from PySide6.QtGui import QFont
 from interfaz.pyside6.facultades import Facultades
 from interfaz.pyside6.carreras import Carreras
 from interfaz.pyside6.asignaturas import Asignaturas
@@ -46,11 +45,21 @@ from interfaz.pyside6.matriculacion import Matriculacion
 from interfaz.pyside6.inscripciones import Inscripciones
 from interfaz.pyside6.tipos_actividades import TiposActividades
 from interfaz.pyside6.actividades import Actividades
+from interfaz.pyside6.persistencia_archivos import (
+    guardar_ultima_ubicacion,
+    obtener_directorio_inicial,
+)
 from interfaz.pyside6.calendario_academico import CalendarioAcademico
 from interfaz.pyside6.calendario_institucional import CalendarioInstitucional
 from interfaz.pyside6.dashboard import Dashboard
+from interfaz.pyside6.buscador_adjuntos import BuscadorAdjuntos
+from interfaz.pyside6.bienvenida import PanelBienvenida
 from interfaz.pyside6.auxiliares import obtener_conexion
 from interfaz.pyside6.persistencia_dialogos import PersistenciaGeometriaDialogos
+
+CLAVE_UBICACION_CARPETA_ORGANIZACION = (
+    "DialogosArchivos/Organizacion/seleccionar_carpeta"
+)
 
 # ==================================================================================================
 # Ventana Principal de la Aplicacion: Cronos
@@ -81,6 +90,9 @@ class MainWindow(QMainWindow):
 
         self.dock_menu = DockMenu(self.tab_principal)
         self.addDockWidget(Qt.DockWidgetArea.LeftDockWidgetArea, self.dock_menu)
+        self._crear_menu_bar()
+        self.statusBar().setObjectName("StatusBarPrincipal")
+        self.statusBar().showMessage("Listo")
 
         # Configuramos la variable "self.setting"
         # --------------------------------------------------
@@ -93,7 +105,82 @@ class MainWindow(QMainWindow):
                 self.restoreGeometry(geo)
 
         self.tab_principal.currentChanged.connect(self._guardar_pestana_actual)
+        self.tab_principal.currentChanged.connect(self._actualizar_barra_estado)
         self._restaurar_ultima_pestana()
+
+    def _crear_menu_bar(self):
+        menus = (
+            (
+                "Inicio",
+                (
+                    ("Bienvenida", self.dock_menu.item_bienvenida),
+                    ("Dashboard", self.dock_menu.item_dashboard),
+                ),
+            ),
+            (
+                "Académicos",
+                (
+                    ("Facultades", self.dock_menu.item_facultades),
+                    ("Carreras", self.dock_menu.item_carreras),
+                    ("Profesores", self.dock_menu.item_profesores),
+                    ("Asignaturas", self.dock_menu.item_asiganturas),
+                    ("Horas Semanales", self.dock_menu.item_horasemanales),
+                    ("Prerrequisitos", self.dock_menu.item_prerequisitos),
+                    ("Malla Curricular", self.dock_menu.item_malla_curricular),
+                ),
+            ),
+            (
+                "Calendarios",
+                (
+                    ("Calendario Académico", self.dock_menu.item_calendario_academico),
+                    (
+                        "Calendario Institucional",
+                        self.dock_menu.item_calendario_institucional,
+                    ),
+                ),
+            ),
+            (
+                "Estudiante",
+                (
+                    ("Dime quién eres", self.dock_menu.item_quien_eres),
+                    ("Matriculación", self.dock_menu.item_matriculacion),
+                    ("Inscripciones", self.dock_menu.item_inscripciones),
+                    ("Tipos de actividades", self.dock_menu.item_tipos_actividades),
+                    ("Actividades", self.dock_menu.item_actividades_estudiante),
+                ),
+            ),
+            (
+                "Archivos",
+                (("Buscador de adjuntos", self.dock_menu.item_buscador_adjuntos),),
+            ),
+            (
+                "Configuración",
+                (
+                    ("Sitios web", self.dock_menu.item_webs),
+                    ("Duración extendida", self.dock_menu.item_duracion_extendida),
+                    ("Organización de archivos", self.dock_menu.item_organizacion),
+                ),
+            ),
+        )
+        for titulo, elementos in menus:
+            menu = self.menuBar().addMenu(titulo)
+            for etiqueta, elemento in elementos:
+                accion = QAction(etiqueta, self)
+                accion.triggered.connect(
+                    lambda _seleccionado=False, item=elemento: (
+                        self.dock_menu.on_item_clicked(item, 0)
+                    )
+                )
+                menu.addAction(accion)
+
+        menu_ver = self.menuBar().addMenu("Ver")
+        accion_panel = self.dock_menu.toggleViewAction()
+        accion_panel.setText("Panel de acciones")
+        menu_ver.addAction(accion_panel)
+
+    def _actualizar_barra_estado(self, indice: int):
+        titulo = self.tab_principal.tabText(indice) if indice >= 0 else ""
+        self.statusBar().showMessage(f"Sección: {titulo}" if titulo else "Listo")
 
     def _guardar_pestana_actual(self, indice: int):
         if self.setting is None:
@@ -103,11 +190,13 @@ class MainWindow(QMainWindow):
         self.setting.setValue("MainWindow/ultima_pestana", titulo)
 
     def _restaurar_ultima_pestana(self):
-        if self.setting is None:
-            return
-
-        titulo = str(self.setting.value("MainWindow/ultima_pestana", ""))
+        titulo = (
+            str(self.setting.value("MainWindow/ultima_pestana", ""))
+            if self.setting is not None
+            else ""
+        )
         items = {
+            "Bienvenida": self.dock_menu.item_bienvenida,
             "Dashboard": self.dock_menu.item_dashboard,
             "Facultades": self.dock_menu.item_facultades,
             "Carreras": self.dock_menu.item_carreras,
@@ -122,13 +211,18 @@ class MainWindow(QMainWindow):
             "Actividades": self.dock_menu.item_actividades_estudiante,
             "Calendario Académico": self.dock_menu.item_calendario_academico,
             "Calendario Institucional": self.dock_menu.item_calendario_institucional,
+            "Buscador de adjuntos": self.dock_menu.item_buscador_adjuntos,
         }
+        if not titulo:
+            self.dock_menu.on_item_clicked(self.dock_menu.item_bienvenida, 0)
+            return
+
         item = items.get(titulo)
         if item is None:
-            if titulo:
-                LOGGER.warning("No se pudo restaurar la pestaña guardada: %s", titulo)
+            LOGGER.warning("No se pudo restaurar la pestaña guardada: %s", titulo)
+            if self.setting is not None:
                 self.setting.remove("MainWindow/ultima_pestana")
-            return
+            item = self.dock_menu.item_bienvenida
 
         self.dock_menu.on_item_clicked(item, 0)
 
@@ -182,6 +276,16 @@ class DockMenu(QDockWidget):
         self.item_inicio = QTreeWidgetItem()
         self.item_inicio.setText(0, " 🏠 Inicio")
         self.tree_menu.addTopLevelItem(self.item_inicio)
+
+        self.item_bienvenida = QTreeWidgetItem()
+        self.item_bienvenida.setText(0, " 👋 Bienvenida")
+        self.item_bienvenida.setToolTip(0, "Abre el panel de bienvenida de Cronos")
+        self.item_bienvenida.setData(
+            0,
+            Qt.ItemDataRole.UserRole,
+            {"name": "bienvenida"},
+        )
+        self.item_inicio.addChild(self.item_bienvenida)
 
         self.item_dashboard = QTreeWidgetItem()
         self.item_dashboard.setText(0, " 🔔 Dashboard")
@@ -338,6 +442,24 @@ class DockMenu(QDockWidget):
         self.item_estudiante.addChild(self.item_actividades_estudiante)
         self.item_estudiante.setExpanded(True)
 
+        self.item_archivos = QTreeWidgetItem()
+        self.item_archivos.setText(0, " 📎 Archivos")
+        self.tree_menu.addTopLevelItem(self.item_archivos)
+
+        self.item_buscador_adjuntos = QTreeWidgetItem()
+        self.item_buscador_adjuntos.setText(0, " 🔎 Buscador de adjuntos")
+        self.item_buscador_adjuntos.setToolTip(
+            0,
+            "Busca y administra archivos asociados a actividades",
+        )
+        self.item_buscador_adjuntos.setData(
+            0,
+            Qt.ItemDataRole.UserRole,
+            {"name": "buscador_adjuntos"},
+        )
+        self.item_archivos.addChild(self.item_buscador_adjuntos)
+        self.item_archivos.setExpanded(True)
+
         # Configuraciones
         # --------------------------------------------------
         self.item_configuraciones = QTreeWidgetItem()
@@ -450,6 +572,23 @@ class DockMenu(QDockWidget):
             ):
                 tab_calendario = CalendarioInstitucional()
                 self._agregar_tab(tab_calendario, "Calendario Institucional")
+        elif datos['name'] == "buscador_adjuntos":
+            conexion = obtener_conexion()
+            if conexion is None:
+                QMessageBox.warning(
+                    self,
+                    "Error",
+                    "No se pudo acceder a la base de datos del estudiante.",
+                )
+                return
+            if not self._existe_tab(
+                widget=self.tab_principal,
+                titulo="Buscador de adjuntos",
+            ):
+                self._agregar_tab(
+                    BuscadorAdjuntos(conexion),
+                    "Buscador de adjuntos",
+                )
         elif datos['name'] == "quien_eres":
             conexion = obtener_conexion()
             if conexion is None:
@@ -473,6 +612,19 @@ class DockMenu(QDockWidget):
         elif datos['name'] == "duracion_extendida":
             self.dialogo_duracion_extendida = DialogoDuracionExtendida(self)
             self.dialogo_duracion_extendida.exec()
+        elif datos['name'] == "bienvenida":
+            if not self._existe_tab(
+                widget=self.tab_principal,
+                titulo="Bienvenida",
+            ):
+                panel_bienvenida = PanelBienvenida()
+                panel_bienvenida.solicitar_seleccion_estudiante.connect(
+                    lambda: self.on_item_clicked(self.item_quien_eres, 0)
+                )
+                panel_bienvenida.solicitar_organizacion_archivos.connect(
+                    lambda: self.on_item_clicked(self.item_organizacion, 0)
+                )
+                self._agregar_tab(panel_bienvenida, "Bienvenida")
         elif datos['name'] == 'dashboard':
             if not self._existe_tab(widget=self.tab_principal, titulo="Dashboard"):
                 tab_dashboard = Dashboard()
@@ -588,10 +740,20 @@ class DialogoOrganizacionArchivos(QDialog):
         ruta = QFileDialog.getExistingDirectory(
             self,
             "Seleccionar carpeta",
-            "",  # directorio inicial
+            obtener_directorio_inicial(
+                CONFIG_CRONO,
+                CLAVE_UBICACION_CARPETA_ORGANIZACION,
+                self.line_ruta.text(),
+            ),
             QFileDialog.Option.ShowDirsOnly | QFileDialog.Option.DontResolveSymlinks,
         )
         if ruta:
+            guardar_ultima_ubicacion(
+                CONFIG_CRONO,
+                CLAVE_UBICACION_CARPETA_ORGANIZACION,
+                ruta,
+                es_directorio=True,
+            )
             self.line_ruta.setText(f"{ruta}")
 
 

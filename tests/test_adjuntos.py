@@ -129,6 +129,80 @@ def test_clonar_comparte_el_mismo_archivo_y_guarda_comentario_por_actividad(
     assert len(list(directorio_base.rglob("apunte.txt"))) == 1
 
 
+def test_sincronizar_ruta_mueve_el_adjunto_exclusivo_a_la_nueva_estructura(
+    entorno_adjuntos,
+    tmp_path,
+    monkeypatch,
+):
+    _, repositorio, directorio_base, _ = entorno_adjuntos
+    origen = tmp_path / "material.pdf"
+    origen.write_bytes(b"contenido")
+    repositorio.agregar(1, origen)
+    ruta_original = directorio_base / repositorio.listar(1)[0]["ruta_relativa"]
+    monkeypatch.setattr(
+        adjuntos.auxiliares,
+        "generar_rutas_actividad",
+        lambda _id: [Path("Nueva/Carrera/Asignatura/Tipo/Actividad")],
+    )
+    ruta_ocupada = (
+        directorio_base
+        / "Nueva/Carrera/Asignatura/Tipo/Actividad/material.pdf"
+    )
+    ruta_ocupada.parent.mkdir(parents=True)
+    ruta_ocupada.write_bytes(b"otro archivo")
+
+    repositorio.sincronizar_ruta_actividad(1)
+
+    adjunto = repositorio.listar(1)[0]
+    ruta_nueva = directorio_base / adjunto["ruta_relativa"]
+    assert adjunto["ruta_relativa"] == (
+        "Nueva/Carrera/Asignatura/Tipo/Actividad/material (2).pdf"
+    )
+    assert ruta_nueva.read_bytes() == b"contenido"
+    assert ruta_ocupada.read_bytes() == b"otro archivo"
+    assert not ruta_original.exists()
+
+
+def test_sincronizar_ruta_separa_la_asociacion_compartida_sin_mover_el_original(
+    entorno_adjuntos,
+    tmp_path,
+    monkeypatch,
+):
+    _, repositorio, directorio_base, _ = entorno_adjuntos
+    origen = tmp_path / "compartido.txt"
+    origen.write_text("contenido", encoding="utf-8")
+    id_adjunto = repositorio.agregar(1, origen)
+    repositorio.clonar(id_adjunto, [2])
+    ruta_original = directorio_base / repositorio.listar(1)[0]["ruta_relativa"]
+    monkeypatch.setattr(
+        adjuntos.auxiliares,
+        "generar_rutas_actividad",
+        lambda id_actividad: [
+            Path(
+                "Nueva/Estructura/Actividad"
+                if id_actividad == 1
+                else "Carrera/2026/Periodo/Actividad"
+            )
+        ],
+    )
+
+    repositorio.sincronizar_ruta_actividad(1)
+
+    adjunto_nuevo = repositorio.listar(1)[0]
+    adjunto_original = repositorio.listar(2)[0]
+    ruta_nueva = directorio_base / adjunto_nuevo["ruta_relativa"]
+    assert adjunto_nuevo["id"] != id_adjunto
+    assert adjunto_nuevo["ruta_relativa"] == (
+        "Nueva/Estructura/Actividad/compartido.txt"
+    )
+    assert adjunto_original["id"] == id_adjunto
+    assert adjunto_original["ruta_relativa"] == (
+        "Carrera/2026/Periodo/Actividad/compartido.txt"
+    )
+    assert ruta_nueva.read_text(encoding="utf-8") == "contenido"
+    assert ruta_original.read_text(encoding="utf-8") == "contenido"
+
+
 def test_renombrar_actualiza_archivo_compartido_en_todas_las_actividades(
     entorno_adjuntos,
     tmp_path,
@@ -244,6 +318,7 @@ def test_dialogo_muestra_adjunto_de_la_actividad_seleccionada(
     dialogo._cargar_adjuntos(2)
     dialogo.tabla.selectRow(0)
     assert dialogo.boton_localizar.isEnabled()
+    assert not dialogo.boton_abrir.isEnabled()
     monkeypatch.setattr(
         adjuntos.QFileDialog,
         "getOpenFileName",
@@ -252,6 +327,40 @@ def test_dialogo_muestra_adjunto_de_la_actividad_seleccionada(
     dialogo._localizar()
     assert not ruta_movida.exists()
     assert (directorio_base / dialogo.tabla.item(0, 2).text()).is_file()
+    configuracion = QSettings(
+        str(tmp_path / "crono.ini"),
+        QSettings.Format.IniFormat,
+    )
+    assert configuracion.value(adjuntos.CLAVE_ULTIMA_UBICACION_ADJUNTOS) == str(
+        ruta_movida.parent
+    )
+
+
+def test_dialogo_abre_adjunto_con_la_aplicacion_predeterminada(
+    entorno_adjuntos,
+    tmp_path,
+    monkeypatch,
+):
+    conexion, repositorio, directorio_base, _ = entorno_adjuntos
+    origen = tmp_path / "documento para abrir.txt"
+    origen.write_text("contenido", encoding="utf-8")
+    repositorio.agregar(1, origen)
+    dialogo = DialogoAdjuntos(conexion, [{"id": 1, "titulo": "Actividad"}])
+    dialogo.tabla.selectRow(0)
+    assert dialogo.boton_abrir.isEnabled()
+    urls_abiertas = []
+    monkeypatch.setattr(
+        adjuntos.QDesktopServices,
+        "openUrl",
+        lambda url: urls_abiertas.append(url) or True,
+    )
+
+    dialogo._abrir()
+
+    assert len(urls_abiertas) == 1
+    assert urls_abiertas[0].toLocalFile() == str(
+        directorio_base / dialogo.tabla.item(0, 2).text()
+    )
 
 
 def test_selector_archivos_recuerda_la_ultima_ubicacion(

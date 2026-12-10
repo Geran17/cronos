@@ -38,10 +38,17 @@ from PySide6.QtWidgets import (
 )
 
 from interfaz.pyside6.auxiliares import obtener_conexion
-from interfaz.pyside6.adjuntos import DialogoAdjuntos
+from interfaz.pyside6.adjuntos import (
+    DialogoAdjuntos,
+    crear_repositorio_adjuntos,
+)
 from interfaz.pyside6.tablas import (
     configurar_menu_contextual,
     configurar_tabla,
+)
+from interfaz.pyside6.persistencia_archivos import (
+    guardar_ultima_ubicacion,
+    obtener_directorio_inicial,
 )
 from interfaz.pyside6.tipos_actividades import CLAVE_COLORES
 from interfaz.pyside6.estilos import (
@@ -68,6 +75,7 @@ INDICES_COLUMNAS = {
 ESTADOS = ("Pendiente", "Entregada", "Calificada", "No Entregada")
 TAMANO_PAGINA = 50
 CLAVE_ULTIMA_CONSULTA = "Actividades/ultima_consulta"
+CLAVE_UBICACION_IMPORTACION = "DialogosArchivos/Actividades/importacion"
 
 
 def _convertir_a_entero(valor: object) -> int:
@@ -931,11 +939,16 @@ class Actividades(QWidget):
         ruta, _ = QFileDialog.getOpenFileName(
             self,
             "Importar actividades desde CSV",
-            "",
+            obtener_directorio_inicial(CONFIG_CRONO, CLAVE_UBICACION_IMPORTACION),
             "Archivos CSV (*.csv);;Todos los archivos (*)",
         )
         if not ruta:
             return
+        guardar_ultima_ubicacion(
+            CONFIG_CRONO,
+            CLAVE_UBICACION_IMPORTACION,
+            ruta,
+        )
 
         try:
             actividades = _leer_actividades_csv(ruta)
@@ -1402,6 +1415,13 @@ class DialogoActividad(QWidget):
             )
             return
 
+        id_actividad = (
+            _convertir_a_entero(
+                self.modelo.record(self.fila).value("id_actividad")
+            )
+            if self.fila is not None
+            else None
+        )
         fila_guardada = self.fila
         if fila_guardada is None:
             fila_guardada = self.modelo.rowCount()
@@ -1441,6 +1461,24 @@ class DialogoActividad(QWidget):
             self.modelo.revertAll()
             self._mostrar_error("No se pudo guardar la actividad", error)
             return
+
+        if id_actividad is not None:
+            repositorio = crear_repositorio_adjuntos(self.modelo.database())
+            if repositorio is not None:
+                try:
+                    repositorio.sincronizar_ruta_actividad(id_actividad)
+                except (OSError, RuntimeError, ValueError) as error:
+                    LOGGER.error(
+                        "Se guardó la actividad %s, pero no se pudo actualizar la ruta de sus adjuntos: %s",
+                        id_actividad,
+                        error,
+                    )
+                    QMessageBox.warning(
+                        self,
+                        "Actividad guardada",
+                        "La actividad se guardó, pero no se pudo actualizar la ubicación "
+                        f"de sus adjuntos: {error}",
+                    )
 
         if not self.modelo.select():
             LOGGER.error(
