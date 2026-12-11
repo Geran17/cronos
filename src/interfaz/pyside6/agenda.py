@@ -7,6 +7,7 @@ from PySide6.QtWidgets import (
     QGridLayout,
     QLabel,
     QLineEdit,
+    QPushButton,
     QScrollArea,
     QSpinBox,
     QVBoxLayout,
@@ -18,7 +19,9 @@ from interfaz.pyside6.calendario import (
     EventoCalendario,
     cargar_colores_eventos,
     cargar_eventos_mes,
+    exportar_eventos_icalendar,
 )
+from interfaz.pyside6.iconos import obtener_icono
 from utilidades.configuraciones import LOGGER
 
 MESES = (
@@ -116,6 +119,12 @@ class Agenda(QWidget):
         layout_filtros.addWidget(QLabel("Buscar:"), 1, 3)
         layout_filtros.addWidget(self.linea_busqueda, 1, 4, 1, 2)
 
+        self.boton_exportar = QPushButton("Exportar a iCalendar")
+        self.boton_exportar.setObjectName("ExportarEventosAgenda")
+        self.boton_exportar.setIcon(obtener_icono("calendar-range"))
+        self.boton_exportar.clicked.connect(self._exportar_eventos_mes)
+        layout_filtros.addWidget(self.boton_exportar, 2, 0)
+
         self.area_eventos = QScrollArea()
         self.area_eventos.setObjectName("AreaEventosAgenda")
         self.area_eventos.setWidgetResizable(True)
@@ -166,6 +175,13 @@ class Agenda(QWidget):
     def actualizar_colores(self):
         self.colores_eventos = cargar_colores_eventos()
         self._actualizar_vista()
+
+    def _exportar_eventos_mes(self):
+        mes = self.combo_mes.currentData()
+        if not isinstance(mes, int):
+            return
+        inicio_mes = QDate(self.spin_anio.value(), mes, 1)
+        exportar_eventos_icalendar(self, self.eventos_mes, inicio_mes)
 
     def _actualizar_filtro_asignatura(self):
         seleccion_actual = self.combo_asignatura.currentData()

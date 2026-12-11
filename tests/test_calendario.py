@@ -12,7 +12,13 @@ from PySide6.QtSql import QSqlDatabase
 from PySide6.QtWidgets import QApplication, QDialog, QLabel
 
 from interfaz.pyside6 import calendario as modulo_calendario
-from interfaz.pyside6.calendario import Calendario, DialogoColoresCalendario
+from interfaz.pyside6.calendario import (
+    Calendario,
+    DialogoColoresCalendario,
+    EventoCalendario,
+    exportar_eventos_icalendar,
+    serializar_eventos_icalendar,
+)
 
 
 @pytest.fixture
@@ -189,6 +195,89 @@ def test_calendario_marca_eventos_y_filtra_mes_y_dia(entorno_calendario):
     assert set(_eventos_por_nombre(calendario)) == {
         "Informe pendiente",
     }
+
+
+def test_exporta_eventos_del_mes_a_icalendar(entorno_calendario, monkeypatch):
+    _, conexion, fecha_evento, _ = entorno_calendario
+    calendario = Calendario(conexion)
+    calendario.calendario.setCurrentPage(fecha_evento.year(), fecha_evento.month())
+    exportaciones = []
+    monkeypatch.setattr(
+        modulo_calendario,
+        "exportar_eventos_icalendar",
+        lambda padre, eventos, inicio: exportaciones.append(
+            (padre, eventos, inicio)
+        ),
+    )
+
+    calendario.boton_exportar.click()
+
+    assert exportaciones == [
+        (
+            calendario,
+            calendario.eventos_mes,
+            QDate(fecha_evento.year(), fecha_evento.month(), 1),
+        )
+    ]
+
+
+def test_serializa_eventos_como_icalendar_con_fechas_exclusivas_y_escapado():
+    evento = EventoCalendario(
+        42,
+        "Parcial, final; revisión\\extra\nsegunda línea",
+        "Examen",
+        "actividad",
+        QDate(2026, 12, 31),
+        QDate(2027, 1, 2),
+        asignatura="Matemática",
+    )
+
+    contenido = serializar_eventos_icalendar([evento])
+    lineas = contenido.rstrip("\r\n").split("\r\n")
+
+    assert lineas[0] == "BEGIN:VCALENDAR"
+    assert "PRODID:-//Cronos//Calendario//ES" in lineas
+    assert "DTSTART;VALUE=DATE:20261231" in lineas
+    assert "DTEND;VALUE=DATE:20270103" in lineas
+    assert any(linea.startswith("SUMMARY:Parcial\\, final\\;") for linea in lineas)
+    assert all(len(linea.encode("utf-8")) <= 75 for linea in lineas)
+    assert contenido.endswith("END:VCALENDAR\r\n")
+
+
+def test_exporta_archivo_icalendar_y_agrega_extension(
+    tmp_path,
+    monkeypatch,
+):
+    destino = tmp_path / "eventos"
+    mensajes = []
+    monkeypatch.setattr(
+        modulo_calendario.QFileDialog,
+        "getSaveFileName",
+        lambda *_args: (str(destino), ""),
+    )
+    monkeypatch.setattr(
+        modulo_calendario.QMessageBox,
+        "information",
+        lambda *args: mensajes.append(args),
+    )
+    evento = EventoCalendario(
+        1,
+        "Feriado",
+        "Feriado",
+        "institucional",
+        QDate(2026, 12, 25),
+        QDate(2026, 12, 25),
+    )
+
+    exportar_eventos_icalendar(
+        None,
+        [evento],
+        QDate(2026, 12, 1),
+    )
+
+    ruta_exportada = destino.with_suffix(".ics")
+    assert b"SUMMARY:Feriado\r\n" in ruta_exportada.read_bytes()
+    assert len(mensajes) == 1
 
 
 def test_menu_contextual_muestra_ficha_y_envia_acciones(

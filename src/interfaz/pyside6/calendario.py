@@ -1,4 +1,6 @@
 from dataclasses import dataclass
+from datetime import datetime, timezone
+from pathlib import Path
 
 from PySide6.QtCore import QDate, QSettings, Qt, Signal
 from PySide6.QtGui import QColor, QShowEvent, QTextCharFormat
@@ -8,6 +10,7 @@ from PySide6.QtWidgets import (
     QDialog,
     QDialogButtonBox,
     QColorDialog,
+    QFileDialog,
     QFormLayout,
     QHBoxLayout,
     QLabel,
@@ -281,6 +284,114 @@ def cargar_eventos_mes(
     )
 
 
+def _escapar_texto_icalendar(valor: str) -> str:
+    return (
+        valor.replace("\\", "\\\\")
+        .replace(";", "\\;")
+        .replace(",", "\\,")
+        .replace("\r\n", "\\n")
+        .replace("\n", "\\n")
+        .replace("\r", "\\n")
+    )
+
+
+def _plegar_linea_icalendar(linea: str) -> str:
+    partes = []
+    linea_actual = ""
+    octetos = 0
+    for caracter in linea:
+        longitud = len(caracter.encode("utf-8"))
+        if octetos + longitud > 75:
+            partes.append(linea_actual)
+            linea_actual = " "
+            octetos = 1
+        linea_actual += caracter
+        octetos += longitud
+    partes.append(linea_actual)
+    return "\r\n".join(partes)
+
+
+def serializar_eventos_icalendar(eventos: list[EventoCalendario]) -> str:
+    marca_tiempo = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+    lineas = [
+        "BEGIN:VCALENDAR",
+        "VERSION:2.0",
+        "PRODID:-//Cronos//Calendario//ES",
+        "CALSCALE:GREGORIAN",
+        "METHOD:PUBLISH",
+    ]
+    for evento in eventos:
+        fin_exclusivo = evento.fecha_fin.addDays(1)
+        if not fin_exclusivo.isValid():
+            raise ValueError(
+                f"No se puede exportar la fecha final del evento: {evento.nombre}"
+            )
+        descripcion = [
+            f"Origen: {FUENTES_EVENTOS[evento.fuente][0]}",
+            f"Tipo: {evento.tipo}" if evento.tipo else "",
+            f"Asignatura: {evento.asignatura}" if evento.asignatura else "",
+            *(
+                f"{etiqueta}: {valor}"
+                for etiqueta, valor in evento.detalles
+                if valor
+            ),
+        ]
+        lineas.extend(
+            (
+                "BEGIN:VEVENT",
+                f"UID:{evento.fuente}-{evento.id_registro}@cronos",
+                f"DTSTAMP:{marca_tiempo}",
+                f"DTSTART;VALUE=DATE:{evento.fecha_inicio.toString('yyyyMMdd')}",
+                f"DTEND;VALUE=DATE:{fin_exclusivo.toString('yyyyMMdd')}",
+                f"SUMMARY:{_escapar_texto_icalendar(evento.nombre)}",
+                "DESCRIPTION:"
+                + _escapar_texto_icalendar(
+                    "\n".join(detalle for detalle in descripcion if detalle)
+                ),
+                "END:VEVENT",
+            )
+        )
+    lineas.append("END:VCALENDAR")
+    return "\r\n".join(_plegar_linea_icalendar(linea) for linea in lineas) + "\r\n"
+
+
+def exportar_eventos_icalendar(
+    parent: QWidget,
+    eventos: list[EventoCalendario],
+    inicio_mes: QDate,
+) -> None:
+    nombre = f"cronos_{inicio_mes.toString('yyyy-MM')}.ics"
+    destino, _ = QFileDialog.getSaveFileName(
+        parent,
+        "Exportar eventos del mes",
+        str(Path.home() / nombre),
+        "Calendario iCalendar (*.ics)",
+    )
+    if not destino:
+        return
+    if Path(destino).suffix.casefold() != ".ics":
+        destino += ".ics"
+
+    try:
+        contenido = serializar_eventos_icalendar(eventos)
+        with open(destino, "w", encoding="utf-8", newline="") as archivo:
+            archivo.write(contenido)
+    except (OSError, ValueError) as error:
+        LOGGER.error("No se pudo exportar el calendario iCalendar: %s", error)
+        QMessageBox.warning(
+            parent,
+            "Error al exportar",
+            f"No se pudieron exportar los eventos: {error}",
+        )
+        return
+
+    QMessageBox.information(
+        parent,
+        "Exportación completada",
+        f"Los eventos se exportaron correctamente en:\n{destino}",
+    )
+
+
 def _leer_datos_evento(consulta: QSqlQuery, fuente: str):
     if fuente == "institucional":
         id_evento = int(consulta.value(0))
@@ -419,7 +530,14 @@ class Calendario(QWidget):
         layout_principal.addLayout(layout_calendario)
 
         self.etiqueta_contexto = QLabel()
-        layout_principal.addWidget(self.etiqueta_contexto)
+        layout_contexto = QHBoxLayout()
+        layout_contexto.addWidget(self.etiqueta_contexto, stretch=1)
+        self.boton_exportar = QPushButton("Exportar a iCalendar")
+        self.boton_exportar.setObjectName("ExportarEventosCalendario")
+        self.boton_exportar.setIcon(obtener_icono("calendar-range"))
+        self.boton_exportar.clicked.connect(self._exportar_eventos_mes)
+        layout_contexto.addWidget(self.boton_exportar)
+        layout_principal.addLayout(layout_contexto)
 
         self.tabla_eventos = QTableWidget(0, 4)
         self.tabla_eventos.setObjectName("TablaEventosCalendario")
@@ -469,6 +587,14 @@ class Calendario(QWidget):
         inicio_mes = QDate(year, month, 1)
         fin_mes = QDate(year, month, inicio_mes.daysInMonth())
         self._marcar_fechas(inicio_mes, fin_mes)
+
+    def _exportar_eventos_mes(self):
+        inicio_mes = QDate(
+            self.calendario.yearShown(),
+            self.calendario.monthShown(),
+            1,
+        )
+        exportar_eventos_icalendar(self, self.eventos_mes, inicio_mes)
 
     def _actualizar_leyenda(self):
         for clave, marca in self._marcas_leyenda.items():

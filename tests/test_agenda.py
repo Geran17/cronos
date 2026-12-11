@@ -96,6 +96,7 @@ def test_agenda_muestra_eventos_agrupados_y_filtra(
     assert len(
         agenda.findChildren(QFrame, "SeparadorEventoAgenda")
     ) == 4
+    assert agenda.boton_exportar.objectName() == "ExportarEventosAgenda"
     elementos_evento = agenda.findChildren(QFrame, "ElementoEventoAgenda")
     assert len(elementos_evento) == 4
     assert all(
@@ -125,6 +126,19 @@ def test_agenda_muestra_eventos_agrupados_y_filtra(
         etiqueta.text()
         for etiqueta in agenda.findChildren(QLabel, "TituloEventoAgenda")
     ] == ["Examen parcial"]
+
+    exportaciones = []
+    monkeypatch.setattr(
+        modulo_agenda,
+        "exportar_eventos_icalendar",
+        lambda padre, eventos_mes, inicio: exportaciones.append(
+            (padre, eventos_mes, inicio)
+        ),
+    )
+    agenda.boton_exportar.click()
+    assert exportaciones == [
+        (agenda, eventos, QDate(hoy.year(), hoy.month(), 1))
+    ]
 
     mes_siguiente = hoy.month() % 12 + 1
     agenda.combo_mes.setCurrentIndex(mes_siguiente - 1)
