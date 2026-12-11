@@ -24,6 +24,7 @@ from interfaz.pyside6.estilos import (
 )
 from utilidades.configuraciones import LOGGER
 from interfaz.pyside6.auxiliares import obtener_conexion
+from interfaz.pyside6.iconos import crear_titulo_con_icono, obtener_icono
 from interfaz.pyside6.tablas import configurar_menu_contextual, configurar_tabla
 
 INDICES_COLUMNAS = {
@@ -56,7 +57,7 @@ class HorasSemanales(QWidget):
         layout_tabla = QVBoxLayout()
         layout_main.addLayout(layout_tabla)
 
-        label_titulo = QLabel(" ⌛ Horas Semanales")
+        label_titulo = crear_titulo_con_icono("Horas Semanales", "clock")
         layout_titulo.addWidget(label_titulo)
         font = QFont()
         font.setPointSize(14)
@@ -71,18 +72,21 @@ class HorasSemanales(QWidget):
         layout_operaciones.addWidget(self.line_buscar)
 
         self.push_agregar = QPushButton("Agregar")
+        self.push_agregar.setIcon(obtener_icono("plus"))
         self.push_agregar.clicked.connect(self.on_dialogo_agregar)
         self.push_agregar.setToolTip("Agrega las horas semanales de una asignatura")
         self.push_agregar.setStyleSheet(ESTILO_PUSH_BUTTON_AGREGAR)
         layout_operaciones.addWidget(self.push_agregar)
 
         self.push_editar = QPushButton("Editar")
+        self.push_editar.setIcon(obtener_icono("pencil"))
         self.push_editar.clicked.connect(self.on_dialogo_editar)
         self.push_editar.setToolTip("Edita las horas semanales seleccionadas")
         self.push_editar.setStyleSheet(ESTILO_PUSH_BUTTON_EDITAR)
         layout_operaciones.addWidget(self.push_editar)
 
         self.push_eliminar = QPushButton("Eliminar")
+        self.push_eliminar.setIcon(obtener_icono("trash"))
         self.push_eliminar.clicked.connect(self.on_dialogo_eliminar)
         self.push_eliminar.setToolTip("Elimina las horas semanales seleccionadas")
         self.push_eliminar.setStyleSheet(ESTILO_PUSH_BUTTON_ELIMINAR)

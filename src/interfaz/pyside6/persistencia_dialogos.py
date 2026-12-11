@@ -58,6 +58,14 @@ class PersistenciaGeometriaDialogos(QObject):
         geometria = self.configuracion.value(clave)
         if geometria is not None and not objeto.restoreGeometry(geometria):
             LOGGER.warning("No se pudo restaurar la geometría del diálogo %s", clave)
+            self.configuracion.remove(clave)
+            self.configuracion.sync()
+            if self.configuracion.status() != QSettings.Status.NoError:
+                LOGGER.error(
+                    "No se pudo eliminar la geometría inválida del diálogo %s: %s",
+                    clave,
+                    self.configuracion.status().name,
+                )
 
     def _programar_guardado(self, identificador: int, objeto: QWidget, clave: str):
         temporizador = self._temporizadores.get(identificador)

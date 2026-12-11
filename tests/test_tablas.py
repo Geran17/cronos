@@ -25,12 +25,17 @@ def test_menu_contextual_selecciona_y_preserva_filas(monkeypatch):
     acciones_ejecutadas = []
     configurar_menu_contextual(
         tabla,
-        (("Abrir", lambda: acciones_ejecutadas.append("abrir")),),
+        (("Agregar", lambda: acciones_ejecutadas.append("agregar")),),
     )
+
+    def ejecutar_menu(menu, _):
+        assert not menu.actions()[0].icon().isNull()
+        menu.actions()[0].trigger()
+
     monkeypatch.setattr(
         tablas,
         "_ejecutar_menu_contextual",
-        lambda menu, _: menu.actions()[0].trigger(),
+        ejecutar_menu,
     )
 
     tabla.show()
@@ -49,6 +54,6 @@ def test_menu_contextual_selecciona_y_preserva_filas(monkeypatch):
     assert {
         indice.row() for indice in tabla.selectionModel().selectedRows()
     } == {0, 1}
-    assert acciones_ejecutadas == ["abrir", "abrir"]
+    assert acciones_ejecutadas == ["agregar", "agregar"]
 
     tabla.close()

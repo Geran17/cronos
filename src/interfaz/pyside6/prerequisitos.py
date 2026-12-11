@@ -22,6 +22,7 @@ from interfaz.pyside6.estilos import (
 )
 from utilidades.configuraciones import LOGGER
 from interfaz.pyside6.auxiliares import obtener_conexion
+from interfaz.pyside6.iconos import crear_titulo_con_icono, obtener_icono
 from interfaz.pyside6.tablas import configurar_menu_contextual, configurar_tabla
 
 
@@ -46,7 +47,7 @@ class Prerequisitos(QWidget):
         layout_tabla = QVBoxLayout()
         layout_main.addLayout(layout_tabla)
 
-        label_titulo = QLabel(" ⛓️ Prerrequisitos")
+        label_titulo = crear_titulo_con_icono("Prerrequisitos", "list-checks")
         layout_titulo.addWidget(label_titulo)
         font = QFont()
         font.setPointSize(14)
@@ -61,6 +62,7 @@ class Prerequisitos(QWidget):
         layout_operaciones.addWidget(self.line_buscar)
 
         self.push_asociar = QPushButton("Asociar")
+        self.push_asociar.setIcon(obtener_icono("link"))
         self.push_asociar.clicked.connect(self.on_dialogo_asociar)
         self.push_asociar.setToolTip("Asocia varios prerrequisitos a una asignatura")
         self.push_asociar.setStyleSheet(ESTILO_PUSH_BUTTON_AGREGAR)
@@ -207,6 +209,7 @@ class DialogoPrerequisito(QWidget):
         layout_buttons.addStretch()
 
         self.button_asociar = QPushButton("Asociar")
+        self.button_asociar.setIcon(obtener_icono("link"))
         self.button_asociar.clicked.connect(self.on_asociar)
         layout_buttons.addWidget(self.button_asociar)
 

@@ -3,6 +3,7 @@ import math
 
 from PySide6.QtCore import (
     QDate,
+    QEvent,
     QItemSelectionModel,
     QSettings,
     QSortFilterProxyModel,
@@ -38,6 +39,7 @@ from PySide6.QtWidgets import (
 )
 
 from interfaz.pyside6.auxiliares import obtener_conexion
+from interfaz.pyside6.iconos import crear_titulo_con_icono, obtener_icono
 from interfaz.pyside6.adjuntos import (
     DialogoAdjuntos,
     crear_repositorio_adjuntos,
@@ -365,7 +367,7 @@ class Actividades(QWidget):
         layout_operaciones = QHBoxLayout()
         layout_main.addLayout(layout_operaciones)
 
-        label_titulo = QLabel(" 📅 Actividades")
+        label_titulo = crear_titulo_con_icono("Actividades", "list-todo")
         layout_titulo.addWidget(label_titulo)
         font = QFont()
         font.setPointSize(14)
@@ -382,23 +384,27 @@ class Actividades(QWidget):
         layout_operaciones.addWidget(self.line_buscar)
 
         self.push_agregar = QPushButton("Agregar")
+        self.push_agregar.setIcon(obtener_icono("plus"))
         self.push_agregar.clicked.connect(self.on_dialogo_agregar)
         self.push_agregar.setToolTip("Agrega una nueva actividad")
         self.push_agregar.setStyleSheet(ESTILO_PUSH_BUTTON_AGREGAR)
         layout_operaciones.addWidget(self.push_agregar)
 
         self.push_importar_csv = QPushButton("Importar CSV")
+        self.push_importar_csv.setIcon(obtener_icono("file-up"))
         self.push_importar_csv.clicked.connect(self.on_importar_csv)
         self.push_importar_csv.setToolTip("Carga actividades desde un archivo CSV")
         layout_operaciones.addWidget(self.push_importar_csv)
 
         self.push_editar = QPushButton("Editar")
+        self.push_editar.setIcon(obtener_icono("pencil"))
         self.push_editar.clicked.connect(self.on_dialogo_editar)
         self.push_editar.setToolTip("Edita la actividad seleccionada")
         self.push_editar.setStyleSheet(ESTILO_PUSH_BUTTON_EDITAR)
         layout_operaciones.addWidget(self.push_editar)
 
         self.push_eliminar = QPushButton("Eliminar")
+        self.push_eliminar.setIcon(obtener_icono("trash"))
         self.push_eliminar.clicked.connect(self.on_dialogo_eliminar)
         self.push_eliminar.setToolTip("Elimina la actividad seleccionada")
         self.push_eliminar.setStyleSheet(ESTILO_PUSH_BUTTON_ELIMINAR)
@@ -436,6 +442,7 @@ class Actividades(QWidget):
         layout_paginacion = QHBoxLayout()
         layout_tabla.addLayout(layout_paginacion)
         self.button_pagina_anterior = QPushButton("Anterior")
+        self.button_pagina_anterior.setIcon(obtener_icono("chevron-left"))
         self.button_pagina_anterior.clicked.connect(
             lambda: self._cambiar_pagina(-1)
         )
@@ -443,6 +450,7 @@ class Actividades(QWidget):
         self.label_pagina = QLabel("Página 1 de 1")
         layout_paginacion.addWidget(self.label_pagina)
         self.button_pagina_siguiente = QPushButton("Siguiente")
+        self.button_pagina_siguiente.setIcon(obtener_icono("chevron-right"))
         self.button_pagina_siguiente.clicked.connect(
             lambda: self._cambiar_pagina(1)
         )
@@ -470,13 +478,21 @@ class Actividades(QWidget):
         )
 
         menu = QMenu(self.tabla)
-        menu.addAction("Agregar", self.on_dialogo_agregar)
-        menu.addAction("Importar CSV", self.on_importar_csv)
+        accion_agregar = menu.addAction("Agregar", self.on_dialogo_agregar)
+        accion_agregar.setIcon(obtener_icono("plus"))
+        accion_importar = menu.addAction("Importar CSV", self.on_importar_csv)
+        accion_importar.setIcon(obtener_icono("file-up"))
         menu.addSeparator()
-        menu.addAction("Editar", self.on_dialogo_editar)
-        menu.addAction("Eliminar", self.on_dialogo_eliminar)
+        accion_editar = menu.addAction("Editar", self.on_dialogo_editar)
+        accion_editar.setIcon(obtener_icono("pencil"))
+        accion_eliminar = menu.addAction("Eliminar", self.on_dialogo_eliminar)
+        accion_eliminar.setIcon(obtener_icono("trash"))
         menu.addSeparator()
-        menu.addAction("Adjuntar archivos", self.on_adjuntar_archivos)
+        accion_adjuntar = menu.addAction(
+            "Adjuntar archivos",
+            self.on_adjuntar_archivos,
+        )
+        accion_adjuntar.setIcon(obtener_icono("paperclip"))
         menu_estado = menu.addMenu("Cambiar estado")
         for estado in ESTADOS:
             accion = menu_estado.addAction(estado)
@@ -1088,6 +1104,40 @@ class Actividades(QWidget):
         self.dialog = DialogoActividad(self.modelo, self.tabla, fila=fila)
         self.dialog.setWindowModality(Qt.WindowModality.ApplicationModal)
         self.dialog.show()
+
+    def editar_por_id(self, id_actividad: int):
+        if self.modelo is None:
+            return None
+
+        self.modelo.setFilter(f"Actividad.id_actividad = {int(id_actividad)}")
+        if not self.modelo.select():
+            error = self.modelo.lastError().text()
+            LOGGER.error("No se pudo cargar la actividad: %s", error)
+            QMessageBox.warning(self, "Error", error)
+            self.on_buscar(guardar=False)
+            return None
+        self._cargar_todas_las_filas()
+        if self.modelo.rowCount() == 0:
+            self.on_buscar(guardar=False)
+            QMessageBox.information(
+                self,
+                "Actividad no disponible",
+                "La actividad ya no existe.",
+            )
+            return None
+
+        self.dialog = DialogoActividad(self.modelo, self.tabla, fila=0)
+        self.dialog.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
+        self.dialog.installEventFilter(self)
+        self.dialog.setWindowModality(Qt.WindowModality.ApplicationModal)
+        self.dialog.show()
+        return self.dialog
+
+    def eventFilter(self, objeto, evento):
+        if objeto is self.dialog and evento.type() == QEvent.Type.Close:
+            objeto.removeEventFilter(self)
+            self.on_buscar(guardar=False)
+        return super().eventFilter(objeto, evento)
 
     def on_dialogo_eliminar(self):
         index = self.tabla.currentIndex()

@@ -149,6 +149,27 @@ def test_crud_calendario_institucional(tmp_path, monkeypatch, aplicacion):
     )
     assert opcion_facultad.text == "FC"
 
+    page.combo_filtro_anio.setCurrentIndex(
+        page.combo_filtro_anio.findData("*")
+    )
+    id_evento_editar = int(page.modelo.record(0).value("id_evento"))
+    dialogo_desde_calendario = page.editar_por_id(id_evento_editar)
+    assert dialogo_desde_calendario is not None
+    assert (
+        dialogo_desde_calendario.text_descripcion.toPlainText()
+        == "Aniversario"
+    )
+    dialogo_desde_calendario.line_estado.setText("Actualizado desde calendario")
+    dialogo_desde_calendario.on_aplicar()
+    aplicacion.processEvents()
+    assert page.modelo.filter() == ""
+    assert page.modelo.rowCount() == 2
+    assert any(
+        page.modelo.record(fila).value("estado")
+        == "Actualizado desde calendario"
+        for fila in range(page.modelo.rowCount())
+    )
+
     del dialogo_agregar, dialogo_editar
     page.modelo = None
     page.deleteLater()

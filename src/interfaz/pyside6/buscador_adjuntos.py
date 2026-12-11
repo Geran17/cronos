@@ -25,6 +25,7 @@ from interfaz.pyside6.adjuntos import (
     _convertir_a_entero,
     crear_repositorio_adjuntos,
 )
+from interfaz.pyside6.iconos import obtener_icono
 from interfaz.pyside6.persistencia_archivos import (
     guardar_ultima_ubicacion,
     obtener_directorio_inicial,
@@ -246,11 +247,16 @@ class BuscadorAdjuntos(QWidget):
         _, _, presente = seleccion
         menu = QMenu(self.tabla)
         accion_abrir = menu.addAction("Abrir")
+        accion_abrir.setIcon(obtener_icono("external-link"))
         accion_copiar = menu.addAction("Copiar a carpeta…")
+        accion_copiar.setIcon(obtener_icono("folder-open"))
         accion_localizar = menu.addAction("Localizar archivo…")
+        accion_localizar.setIcon(obtener_icono("search"))
         accion_renombrar = menu.addAction("Renombrar")
+        accion_renombrar.setIcon(obtener_icono("pencil"))
         menu.addSeparator()
         accion_quitar = menu.addAction("Quitar asociación de la actividad")
+        accion_quitar.setIcon(obtener_icono("trash"))
         accion_abrir.setEnabled(presente)
         accion_copiar.setEnabled(presente)
         accion_localizar.setEnabled(not presente)

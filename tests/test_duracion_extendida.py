@@ -47,7 +47,8 @@ def test_dialogo_guarda_duracion_extendida(tmp_path, monkeypatch):
 
     menu = DockMenu(TabPrincipal())
     assert menu.item_duracion_extendida.parent() is menu.item_configuraciones
-    assert "⏳" in menu.item_duracion_extendida.text(0)
+    assert menu.item_duracion_extendida.text(0) == "Duración extendida"
+    assert not menu.item_duracion_extendida.icon(0).isNull()
     monkeypatch.setattr(DialogoDuracionExtendida, "exec", lambda _self: 0)
     menu.on_item_clicked(menu.item_duracion_extendida, 0)
     assert isinstance(menu.dialogo_duracion_extendida, DialogoDuracionExtendida)

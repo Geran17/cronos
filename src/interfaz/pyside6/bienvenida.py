@@ -8,6 +8,8 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from interfaz.pyside6.iconos import obtener_icono
+
 
 class PanelBienvenida(QWidget):
     solicitar_seleccion_estudiante = Signal()
@@ -90,6 +92,7 @@ class PanelBienvenida(QWidget):
 
         layout_botones = QHBoxLayout()
         self.boton_seleccionar_estudiante = QPushButton("Dime quién eres")
+        self.boton_seleccionar_estudiante.setIcon(obtener_icono("user-round"))
         self.boton_seleccionar_estudiante.setObjectName(
             "BotonSeleccionarEstudiante"
         )
@@ -101,6 +104,7 @@ class PanelBienvenida(QWidget):
         self.boton_organizacion_archivos = QPushButton(
             "Organización de archivos"
         )
+        self.boton_organizacion_archivos.setIcon(obtener_icono("folder-tree"))
         self.boton_organizacion_archivos.setObjectName(
             "BotonOrganizacionArchivos"
         )

@@ -22,6 +22,7 @@ from interfaz.pyside6.estilos import (
 )
 from utilidades.configuraciones import BASE_DATOS_CRONO, LOGGER
 from interfaz.pyside6.auxiliares import conectar_modelo
+from interfaz.pyside6.iconos import crear_titulo_con_icono, obtener_icono
 from interfaz.pyside6.tablas import configurar_menu_contextual, configurar_tabla
 
 
@@ -92,7 +93,7 @@ class Facultades(QWidget):
 
         # Widgets Titulo
         # ==================================================
-        label_titulo = QLabel(" 🏛️ Facultades")
+        label_titulo = crear_titulo_con_icono("Facultades", "building")
         layout_titulo.addWidget(label_titulo)
         # Amplaimos la fuente
         font = QFont()
@@ -111,18 +112,21 @@ class Facultades(QWidget):
         layout_operaciones.addWidget(self.line_buscar)
 
         self.push_agregar = QPushButton("Agregar")
+        self.push_agregar.setIcon(obtener_icono("plus"))
         self.push_agregar.clicked.connect(self.on_dialogo_agregar)
         self.push_agregar.setToolTip("Agrega una nueva Faculdad")
         self.push_agregar.setStyleSheet(ESTILO_PUSH_BUTTON_AGREGAR)
         layout_operaciones.addWidget(self.push_agregar)
 
         self.push_editar = QPushButton("Editar")
+        self.push_editar.setIcon(obtener_icono("pencil"))
         self.push_editar.setToolTip("Edita la Facultad seleccionada en la tabla")
         self.push_editar.clicked.connect(self.on_dialogo_editar)
         self.push_editar.setStyleSheet(ESTILO_PUSH_BUTTON_EDITAR)
         layout_operaciones.addWidget(self.push_editar)
 
         self.push_eliminar = QPushButton("Eliminar")
+        self.push_eliminar.setIcon(obtener_icono("trash"))
         self.push_eliminar.setToolTip("Elimina los datos de la Facultad seleccionada en la tabla")
         self.push_eliminar.clicked.connect(self.on_dialogo_eliminar)
         self.push_eliminar.setStyleSheet(ESTILO_PUSH_BUTTON_ELIMINAR)

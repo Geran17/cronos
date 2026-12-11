@@ -35,6 +35,34 @@ restaura cuando vuelve a abrirse.
 Las tablas ajustan sus columnas al contenido, permiten ordenar desde los
 encabezados y alinean los valores numéricos a la derecha.
 
+Los iconos de interfaz se basan en [Lucide](https://lucide.dev/), adaptan su
+color a la paleta activa y se incluyen junto con sus licencias en
+`src/interfaz/pyside6/recursos/iconos/lucide`.
+
+La barra de herramientas superior ofrece accesos rápidos a Agenda, Calendario,
+Actividades, el buscador de adjuntos y el Dashboard. Al pasar el cursor sobre
+un icono se muestra el nombre de la acción.
+
+El Dashboard muestra actividades pendientes vencidas o con fecha límite dentro
+de los próximos 7 días. Al iniciar Cronos, aparece un aviso no modal una vez al
+día si hay actividades vencidas o que vencen en los próximos 3 días. Puedes
+seleccionar una actividad del Dashboard para abrirla.
+
+## Copias de seguridad y restauración
+
+Desde **Configuración → Copias de seguridad y restauración** puedes crear un
+archivo ZIP con la base de datos y `crono.ini`. La inclusión de la carpeta de
+adjuntos es opcional y está desactivada inicialmente para evitar respaldos
+inesperadamente grandes. Antes de restaurar, Cronos valida el archivo y crea
+una copia automática del estado actual. La restauración se aplica al siguiente
+inicio, antes de abrir la base de datos; si el respaldo incluye adjuntos, se
+solicita la carpeta de destino y Cronos actualiza esa ruta en la configuración
+restaurada.
+
+Al iniciar, Cronos comprueba que la carpeta base de adjuntos esté configurada
+y exista. Si falta o la ruta ya no está disponible, muestra un aviso y señala
+dónde corregirla.
+
 ## Importar actividades desde CSV
 
 En la vista de actividades, usa **Importar CSV** y selecciona la inscripción a

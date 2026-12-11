@@ -6,6 +6,8 @@ from PySide6.QtWidgets import (
     QHBoxLayout,
     QGroupBox,
     QLabel,
+    QListWidget,
+    QListWidgetItem,
     QProgressBar,
     QVBoxLayout,
     QWidget,
@@ -15,9 +17,14 @@ from PySide6.QtWidgets import (
     QTreeWidgetItem,
 )
 from PySide6.QtSql import QSqlQuery
-from PySide6.QtCore import QSettings, Qt
+from PySide6.QtCore import QDate, QSettings, Qt, Signal
 from PySide6.QtGui import QFont
 from interfaz.pyside6.auxiliares import obtener_conexion
+from interfaz.pyside6.actividades_por_vencer import (
+    cargar_actividades_por_vencer,
+    describir_vencimiento,
+)
+from interfaz.pyside6.iconos import obtener_icono
 from utilidades.configuraciones import (
     CONFIG_CRONO,
     LOGGER,
@@ -26,6 +33,8 @@ from utilidades.configuraciones import (
 
 
 class Dashboard(QWidget):
+    solicitar_abrir_actividad = Signal(int)
+
     def __init__(self):
         super().__init__()
 
@@ -34,6 +43,7 @@ class Dashboard(QWidget):
         self.asignaturas_carreras = []
 
         self._crear_widget()
+        self._cargar_vencimientos()
         self._lista_carreras()
         self._mostrar_carreras()
 
@@ -42,6 +52,20 @@ class Dashboard(QWidget):
         # --------------------------------------------------
         self.layout_main = QVBoxLayout()
         self.layout_dashboard = QHBoxLayout()
+        self.grupo_vencimientos = QGroupBox(
+            "Actividades vencidas y próximas a vencer"
+        )
+        self.grupo_vencimientos.setObjectName("ProximosVencimientos")
+        layout_vencimientos = QVBoxLayout(self.grupo_vencimientos)
+        self.lista_vencimientos = QListWidget()
+        self.lista_vencimientos.setObjectName("ListaProximosVencimientos")
+        self.lista_vencimientos.setMaximumHeight(150)
+        self.lista_vencimientos.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.lista_vencimientos.itemClicked.connect(
+            self._abrir_actividad_seleccionada
+        )
+        layout_vencimientos.addWidget(self.lista_vencimientos)
+        self.layout_main.addWidget(self.grupo_vencimientos)
         self.layout_main.addLayout(self.layout_dashboard)
 
         # Widgets
@@ -54,6 +78,35 @@ class Dashboard(QWidget):
         self._mostrar_tab_carreras()
 
         self.setLayout(self.layout_main)
+
+    def _cargar_vencimientos(self):
+        self.lista_vencimientos.clear()
+        actividades = cargar_actividades_por_vencer(
+            obtener_conexion(),
+            QDate.currentDate(),
+        )
+        if actividades is None:
+            self.lista_vencimientos.addItem(
+                "No se pudieron cargar las actividades por vencer."
+            )
+            return
+        if not actividades:
+            self.lista_vencimientos.addItem(
+                "No hay actividades vencidas ni con vencimiento en los próximos 7 días."
+            )
+            return
+
+        hoy = QDate.currentDate()
+        for actividad in actividades:
+            elemento = QListWidgetItem(describir_vencimiento(actividad, hoy))
+            elemento.setData(Qt.ItemDataRole.UserRole, actividad.id_actividad)
+            elemento.setToolTip("Abrir esta actividad")
+            self.lista_vencimientos.addItem(elemento)
+
+    def _abrir_actividad_seleccionada(self, elemento: QListWidgetItem):
+        id_actividad = elemento.data(Qt.ItemDataRole.UserRole)
+        if id_actividad is not None:
+            self.solicitar_abrir_actividad.emit(int(id_actividad))
 
     # ┌──────────────────────────────────────────────────┐
     # │ Grupo de Funciones
@@ -84,12 +137,15 @@ class Dashboard(QWidget):
             )
             self.tab_carreras.addTab(
                 scroll,
-                f"🪜 Malla Curricular de {tab_name}",
+                obtener_icono("network"),
+                f"Malla Curricular de {tab_name}",
             )
 
         self.tab_asignaturas_princ = TarjetaAsignaturasPrincipales()
         self.tab_carreras.addTab(
-            self.tab_asignaturas_princ, "🌲 Arbol de Asignaturas de las Carreras"
+            self.tab_asignaturas_princ,
+            obtener_icono("list-todo"),
+            "Árbol de Asignaturas de las Carreras",
         )
 
     def _obtener_asignaturas_carrera(self):

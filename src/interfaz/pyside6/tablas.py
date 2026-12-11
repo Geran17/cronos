@@ -10,7 +10,16 @@ from PySide6.QtWidgets import (
     QTableView,
 )
 
+from interfaz.pyside6.iconos import obtener_icono
 from utilidades.configuraciones import LOGGER
+
+ICONOS_MENU_CONTEXTUAL = {
+    "Agregar": "plus",
+    "Asociar": "link",
+    "Editar": "pencil",
+    "Eliminar": "trash",
+    "Importar CSV": "file-up",
+}
 
 
 class ModeloPaginado(QSortFilterProxyModel):
@@ -137,6 +146,9 @@ def configurar_menu_contextual(
         menu = QMenu(tabla)
         for texto, callback in acciones:
             accion = menu.addAction(texto)
+            nombre_icono = ICONOS_MENU_CONTEXTUAL.get(texto)
+            if nombre_icono is not None:
+                accion.setIcon(obtener_icono(nombre_icono))
             accion.triggered.connect(
                 lambda _checked=False, operacion=callback: operacion()
             )

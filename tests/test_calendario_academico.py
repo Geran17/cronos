@@ -167,6 +167,21 @@ def test_crud_calendario_academico(tmp_path, monkeypatch, aplicacion):
     )
     assert opcion_facultad.text == "Facultad de Ciencias"
 
+    id_evento_editar = int(page.modelo.record(0).value("id_calendario"))
+    dialogo_desde_calendario = page.editar_por_id(id_evento_editar)
+    assert dialogo_desde_calendario is not None
+    assert dialogo_desde_calendario.line_actividad.text() == "Inicio de clases"
+    dialogo_desde_calendario.line_actividad.setText("Inicio editado desde calendario")
+    dialogo_desde_calendario.on_aplicar()
+    aplicacion.processEvents()
+    assert page.modelo.filter() == ""
+    assert page.modelo.rowCount() == 51
+    assert any(
+        page.modelo.record(fila).value("actividad")
+        == "Inicio editado desde calendario"
+        for fila in range(page.modelo.rowCount())
+    )
+
     del dialogo_agregar, dialogo_editar
     page.modelo = None
     page.deleteLater()

@@ -59,6 +59,18 @@ def test_dashboard_muestra_carreras(tmp_path, monkeypatch):
                 (3, "Aprobado", "1er Semestre"),
             ],
         )
+        connection.execute(
+            "INSERT INTO TipoActividad (nombre, prioridad) VALUES (?, ?)",
+            ("Tarea", "media"),
+        )
+        connection.execute(
+            """
+            INSERT INTO Actividad (
+                id_inscripcion, id_tipoactividad, titulo, fecha_limite, estado
+            ) VALUES (3, 1, ?, ?, 'Pendiente')
+            """,
+            ("Entrega de trabajo", date.today().isoformat()),
+        )
 
     connection_name = f"dashboard-test-{uuid4()}"
     database = QSqlDatabase.addDatabase("QSQLITE", connection_name)
@@ -72,6 +84,14 @@ def test_dashboard_muestra_carreras(tmp_path, monkeypatch):
     page = Dashboard()
 
     assert page.layout() is page.layout_main
+    assert page.lista_vencimientos.count() == 1
+    actividad_vencimiento = page.lista_vencimientos.item(0)
+    assert "Vence hoy" in actividad_vencimiento.text()
+    assert "Entrega de trabajo" in actividad_vencimiento.text()
+    actividades_abiertas = []
+    page.solicitar_abrir_actividad.connect(actividades_abiertas.append)
+    page.lista_vencimientos.itemClicked.emit(actividad_vencimiento)
+    assert actividades_abiertas == [1]
     assert page.layout_dashboard.count() == 4
     tarjeta = page.layout_dashboard.itemAt(0).widget()
     assert tarjeta.label_carrera.text() == "Ingeniería Informática"

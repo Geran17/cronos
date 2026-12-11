@@ -9,6 +9,9 @@ from getpass import getuser
 import sqlite3
 
 from utilidades.logger import LOGGER, configurar_logger
+from utilidades.rutas_configuracion import (
+    obtener_directorio_configuracion as _obtener_directorio_configuracion,
+)
 
 # Constantes
 # -----------
@@ -34,13 +37,7 @@ def path_script() -> Path:
 
 
 def obtener_directorio_configuracion(sistema: str) -> Path:
-    if sistema == "Windows":
-        return USER_PATH.joinpath("AppData", "Roaming", "cronos")
-    if sistema == "Linux":
-        return USER_PATH.joinpath(".config", "cronos")
-    if sistema == "Darwin":
-        return USER_PATH.joinpath("Library", "Application Support", "cronos")
-    raise ValueError(f"Sistema operativo no soportado: {sistema}")
+    return _obtener_directorio_configuracion(sistema, USER_PATH)
 
 
 def inicializar_configuracion(sistema: str = SYSTEM_NAME) -> Path:

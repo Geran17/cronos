@@ -1,6 +1,6 @@
 import csv
 
-from PySide6.QtCore import QDate, Qt
+from PySide6.QtCore import QDate, QEvent, Qt
 from PySide6.QtGui import QFont
 from PySide6.QtSql import QSqlQuery, QSqlRelation, QSqlRelationalTableModel
 from PySide6.QtWidgets import (
@@ -23,6 +23,7 @@ from PySide6.QtWidgets import (
 )
 
 from interfaz.pyside6.auxiliares import obtener_conexion
+from interfaz.pyside6.iconos import crear_titulo_con_icono, obtener_icono
 from interfaz.pyside6.tablas import (
     DelegadoFacultadSiglas,
     ModeloPaginado,
@@ -238,7 +239,10 @@ class CalendarioInstitucional(QWidget):
         layout_tabla = QVBoxLayout()
         layout_main.addLayout(layout_tabla)
 
-        label_titulo = QLabel(" 🏛️ Calendario Institucional")
+        label_titulo = crear_titulo_con_icono(
+            "Calendario Institucional",
+            "building",
+        )
         layout_titulo.addWidget(label_titulo)
         font = QFont()
         font.setPointSize(14)
@@ -255,6 +259,7 @@ class CalendarioInstitucional(QWidget):
         layout_operaciones.addWidget(self.line_buscar)
 
         self.push_importar = QPushButton("Importar CSV")
+        self.push_importar.setIcon(obtener_icono("file-up"))
         self.push_importar.clicked.connect(self.on_importar_csv)
         self.push_importar.setToolTip(
             "Importa eventos institucionales desde un archivo CSV"
@@ -262,18 +267,21 @@ class CalendarioInstitucional(QWidget):
         layout_operaciones.addWidget(self.push_importar)
 
         self.push_agregar = QPushButton("Agregar")
+        self.push_agregar.setIcon(obtener_icono("plus"))
         self.push_agregar.clicked.connect(self.on_dialogo_agregar)
         self.push_agregar.setToolTip("Agrega un evento al calendario institucional")
         self.push_agregar.setStyleSheet(ESTILO_PUSH_BUTTON_AGREGAR)
         layout_operaciones.addWidget(self.push_agregar)
 
         self.push_editar = QPushButton("Editar")
+        self.push_editar.setIcon(obtener_icono("pencil"))
         self.push_editar.clicked.connect(self.on_dialogo_editar)
         self.push_editar.setToolTip("Edita el evento seleccionado")
         self.push_editar.setStyleSheet(ESTILO_PUSH_BUTTON_EDITAR)
         layout_operaciones.addWidget(self.push_editar)
 
         self.push_eliminar = QPushButton("Eliminar")
+        self.push_eliminar.setIcon(obtener_icono("trash"))
         self.push_eliminar.clicked.connect(self.on_dialogo_eliminar)
         self.push_eliminar.setToolTip("Elimina el evento seleccionado")
         self.push_eliminar.setStyleSheet(ESTILO_PUSH_BUTTON_ELIMINAR)
@@ -295,6 +303,7 @@ class CalendarioInstitucional(QWidget):
         layout_paginacion = QHBoxLayout()
         layout_tabla.addLayout(layout_paginacion)
         self.button_pagina_anterior = QPushButton("Anterior")
+        self.button_pagina_anterior.setIcon(obtener_icono("chevron-left"))
         self.button_pagina_anterior.clicked.connect(
             lambda: self._cambiar_pagina(-1)
         )
@@ -302,6 +311,7 @@ class CalendarioInstitucional(QWidget):
         self.label_pagina = QLabel("Página 1 de 1")
         layout_paginacion.addWidget(self.label_pagina)
         self.button_pagina_siguiente = QPushButton("Siguiente")
+        self.button_pagina_siguiente.setIcon(obtener_icono("chevron-right"))
         self.button_pagina_siguiente.clicked.connect(
             lambda: self._cambiar_pagina(1)
         )
@@ -666,6 +676,48 @@ class CalendarioInstitucional(QWidget):
         )
         self.dialog.setWindowModality(Qt.WindowModality.ApplicationModal)
         self.dialog.show()
+
+    def editar_por_id(self, id_evento: int):
+        if self.modelo is None:
+            return None
+
+        self.modelo.setFilter(
+            f"Calendario_Institucional.id_evento = {int(id_evento)}"
+        )
+        if not self.modelo.select():
+            error = self.modelo.lastError().text()
+            LOGGER.error("No se pudo cargar el evento institucional: %s", error)
+            QMessageBox.warning(self, "Error", error)
+            self._aplicar_filtros()
+            return None
+        if self.modelo.rowCount() == 0:
+            self._aplicar_filtros()
+            QMessageBox.information(
+                self,
+                "Evento no disponible",
+                "El evento institucional ya no existe.",
+            )
+            return None
+
+        self.dialog = DialogoCalendarioInstitucional(
+            self.modelo,
+            self.tabla,
+            fila=0,
+        )
+        self.dialog.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
+        self.dialog.installEventFilter(self)
+        self.dialog.setWindowModality(Qt.WindowModality.ApplicationModal)
+        self.dialog.show()
+        return self.dialog
+
+    def eventFilter(self, objeto, evento):
+        if (
+            objeto is self.dialog
+            and evento.type() == QEvent.Type.Close
+        ):
+            objeto.removeEventFilter(self)
+            self._aplicar_filtros(self.line_buscar.text())
+        return super().eventFilter(objeto, evento)
 
     def on_dialogo_eliminar(self):
         index = self.tabla.currentIndex()

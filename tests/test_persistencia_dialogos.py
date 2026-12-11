@@ -52,3 +52,27 @@ def test_restaura_y_guarda_geometria_de_dialogos(tmp_path, monkeypatch, aplicaci
     otro_dialogo.deleteLater()
     persistencia.deleteLater()
     aplicacion.processEvents()
+
+
+def test_elimina_geometria_invalida_tras_fallar_la_restauracion(
+    tmp_path,
+    monkeypatch,
+    aplicacion,
+    caplog,
+):
+    ruta_configuracion = tmp_path / "crono.ini"
+    monkeypatch.setattr(persistencia_dialogos, "CONFIG_CRONO", ruta_configuracion)
+    persistencia = PersistenciaGeometriaDialogos()
+    dialogo = QDialog()
+    clave = persistencia._clave(dialogo)
+    persistencia.configuracion.setValue(clave, b"geometria-invalida")
+    persistencia.configuracion.sync()
+
+    persistencia._restaurar(dialogo, clave)
+
+    assert not persistencia.configuracion.contains(clave)
+    assert f"No se pudo restaurar la geometría del diálogo {clave}" in caplog.text
+
+    dialogo.deleteLater()
+    persistencia.deleteLater()
+    aplicacion.processEvents()

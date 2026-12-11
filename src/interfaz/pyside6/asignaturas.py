@@ -24,6 +24,7 @@ from interfaz.pyside6.estilos import (
     ESTILO_PUSH_BUTTON_ELIMINAR,
 )
 from interfaz.pyside6.auxiliares import conectar_modelo
+from interfaz.pyside6.iconos import crear_titulo_con_icono, obtener_icono
 from interfaz.pyside6.tablas import configurar_menu_contextual, configurar_tabla
 from interfaz.pyside6.persistencia_archivos import (
     guardar_ultima_ubicacion,
@@ -111,7 +112,7 @@ class Asignaturas(QWidget):
         layout_tabla = QVBoxLayout()
         layout_main.addLayout(layout_tabla)
 
-        label_titulo = QLabel(" 📚 Asignaturas")
+        label_titulo = crear_titulo_con_icono("Asignaturas", "book-open")
         layout_titulo.addWidget(label_titulo)
         font = QFont()
         font.setPointSize(14)
@@ -126,23 +127,27 @@ class Asignaturas(QWidget):
         layout_operaciones.addWidget(self.line_buscar)
 
         self.push_importar = QPushButton("Importar CSV")
+        self.push_importar.setIcon(obtener_icono("file-up"))
         self.push_importar.clicked.connect(self.on_importar_csv)
         self.push_importar.setToolTip("Importa un CSV con las columnas codigo, nombre y credito")
         layout_operaciones.addWidget(self.push_importar)
 
         self.push_agregar = QPushButton("Agregar")
+        self.push_agregar.setIcon(obtener_icono("plus"))
         self.push_agregar.clicked.connect(self.on_dialogo_agregar)
         self.push_agregar.setToolTip("Agrega una nueva asignatura")
         self.push_agregar.setStyleSheet(ESTILO_PUSH_BUTTON_AGREGAR)
         layout_operaciones.addWidget(self.push_agregar)
 
         self.push_editar = QPushButton("Editar")
+        self.push_editar.setIcon(obtener_icono("pencil"))
         self.push_editar.clicked.connect(self.on_dialogo_editar)
         self.push_editar.setToolTip("Edita la asignatura seleccionada en la tabla")
         self.push_editar.setStyleSheet(ESTILO_PUSH_BUTTON_EDITAR)
         layout_operaciones.addWidget(self.push_editar)
 
         self.push_eliminar = QPushButton("Eliminar")
+        self.push_eliminar.setIcon(obtener_icono("trash"))
         self.push_eliminar.clicked.connect(self.on_dialogo_eliminar)
         self.push_eliminar.setToolTip("Elimina la asignatura seleccionada en la tabla")
         self.push_eliminar.setStyleSheet(ESTILO_PUSH_BUTTON_ELIMINAR)

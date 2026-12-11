@@ -1,6 +1,6 @@
 import csv
 
-from PySide6.QtCore import QDate, Qt
+from PySide6.QtCore import QDate, QEvent, Qt
 from PySide6.QtGui import QFont
 from PySide6.QtSql import QSqlQuery, QSqlRelation, QSqlRelationalTableModel
 from PySide6.QtWidgets import (
@@ -23,6 +23,7 @@ from PySide6.QtWidgets import (
 )
 
 from interfaz.pyside6.auxiliares import obtener_conexion
+from interfaz.pyside6.iconos import crear_titulo_con_icono, obtener_icono
 from interfaz.pyside6.tablas import (
     DelegadoFacultadSiglas,
     ModeloPaginado,
@@ -185,7 +186,10 @@ class CalendarioAcademico(QWidget):
         layout_tabla = QVBoxLayout()
         layout_main.addLayout(layout_tabla)
 
-        label_titulo = QLabel(" 📚 Calendario Académico")
+        label_titulo = crear_titulo_con_icono(
+            "Calendario Académico",
+            "calendar-days",
+        )
         layout_titulo.addWidget(label_titulo)
         font = QFont()
         font.setPointSize(14)
@@ -202,6 +206,7 @@ class CalendarioAcademico(QWidget):
         layout_operaciones.addWidget(self.line_buscar)
 
         self.push_importar = QPushButton("Importar CSV")
+        self.push_importar.setIcon(obtener_icono("file-up"))
         self.push_importar.clicked.connect(self.on_importar_csv)
         self.push_importar.setToolTip(
             "Importa actividades académicas desde un archivo CSV"
@@ -209,18 +214,21 @@ class CalendarioAcademico(QWidget):
         layout_operaciones.addWidget(self.push_importar)
 
         self.push_agregar = QPushButton("Agregar")
+        self.push_agregar.setIcon(obtener_icono("plus"))
         self.push_agregar.clicked.connect(self.on_dialogo_agregar)
         self.push_agregar.setToolTip("Agrega una actividad al calendario académico")
         self.push_agregar.setStyleSheet(ESTILO_PUSH_BUTTON_AGREGAR)
         layout_operaciones.addWidget(self.push_agregar)
 
         self.push_editar = QPushButton("Editar")
+        self.push_editar.setIcon(obtener_icono("pencil"))
         self.push_editar.clicked.connect(self.on_dialogo_editar)
         self.push_editar.setToolTip("Edita la actividad seleccionada")
         self.push_editar.setStyleSheet(ESTILO_PUSH_BUTTON_EDITAR)
         layout_operaciones.addWidget(self.push_editar)
 
         self.push_eliminar = QPushButton("Eliminar")
+        self.push_eliminar.setIcon(obtener_icono("trash"))
         self.push_eliminar.clicked.connect(self.on_dialogo_eliminar)
         self.push_eliminar.setToolTip("Elimina la actividad seleccionada")
         self.push_eliminar.setStyleSheet(ESTILO_PUSH_BUTTON_ELIMINAR)
@@ -242,6 +250,7 @@ class CalendarioAcademico(QWidget):
         layout_paginacion = QHBoxLayout()
         layout_tabla.addLayout(layout_paginacion)
         self.button_pagina_anterior = QPushButton("Anterior")
+        self.button_pagina_anterior.setIcon(obtener_icono("chevron-left"))
         self.button_pagina_anterior.clicked.connect(
             lambda: self._cambiar_pagina(-1)
         )
@@ -249,6 +258,7 @@ class CalendarioAcademico(QWidget):
         self.label_pagina = QLabel("Página 1 de 1")
         layout_paginacion.addWidget(self.label_pagina)
         self.button_pagina_siguiente = QPushButton("Siguiente")
+        self.button_pagina_siguiente.setIcon(obtener_icono("chevron-right"))
         self.button_pagina_siguiente.clicked.connect(
             lambda: self._cambiar_pagina(1)
         )
@@ -609,6 +619,44 @@ class CalendarioAcademico(QWidget):
         )
         self.dialog.setWindowModality(Qt.WindowModality.ApplicationModal)
         self.dialog.show()
+
+    def editar_por_id(self, id_calendario: int):
+        if self.modelo is None:
+            return None
+
+        self.modelo.setFilter(
+            f"Calendario_Academico.id_calendario = {int(id_calendario)}"
+        )
+        if not self.modelo.select():
+            error = self.modelo.lastError().text()
+            LOGGER.error("No se pudo cargar la actividad académica: %s", error)
+            QMessageBox.warning(self, "Error", error)
+            self._aplicar_filtros()
+            return None
+        if self.modelo.rowCount() == 0:
+            self._aplicar_filtros()
+            QMessageBox.information(
+                self,
+                "Actividad no disponible",
+                "La actividad académica ya no existe.",
+            )
+            return None
+
+        self.dialog = DialogoCalendarioAcademico(self.modelo, self.tabla, fila=0)
+        self.dialog.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
+        self.dialog.installEventFilter(self)
+        self.dialog.setWindowModality(Qt.WindowModality.ApplicationModal)
+        self.dialog.show()
+        return self.dialog
+
+    def eventFilter(self, objeto, evento):
+        if (
+            objeto is self.dialog
+            and evento.type() == QEvent.Type.Close
+        ):
+            objeto.removeEventFilter(self)
+            self._aplicar_filtros(self.line_buscar.text())
+        return super().eventFilter(objeto, evento)
 
     def on_dialogo_eliminar(self):
         index = self.tabla.currentIndex()

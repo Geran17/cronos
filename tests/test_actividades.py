@@ -262,6 +262,16 @@ def test_crud_actividad(tmp_path, monkeypatch, aplicacion):
     )
     assert opcion_asignatura.text == "MAT101 - Matemática"
 
+    dialogo_desde_calendario = page.editar_por_id(1)
+    assert dialogo_desde_calendario is not None
+    assert dialogo_desde_calendario.line_titulo.text() == "Examen parcial"
+    dialogo_desde_calendario.line_titulo.setText("Editado desde calendario")
+    dialogo_desde_calendario.on_aplicar()
+    aplicacion.processEvents()
+    assert page.modelo.record(0).value("id_actividad") == 1
+    assert page.modelo.rowCount() == 2
+    assert page.modelo.record(0).value("titulo") == "Editado desde calendario"
+
     assert page.tabla.contextMenuPolicy() == Qt.ContextMenuPolicy.CustomContextMenu
     assert page.tabla.selectionMode() == (
         QAbstractItemView.SelectionMode.ExtendedSelection
@@ -368,7 +378,11 @@ def test_crud_actividad(tmp_path, monkeypatch, aplicacion):
     restaurar_estados = QSqlQuery(db=page.modelo.database())
     assert restaurar_estados.exec(
         "UPDATE Actividad SET estado = 'Pendiente' "
-        "WHERE titulo = 'Examen parcial'"
+        "WHERE titulo = 'Editado desde calendario'"
+    )
+    assert restaurar_estados.exec(
+        "UPDATE Actividad SET titulo = 'Examen parcial' "
+        "WHERE titulo = 'Editado desde calendario'"
     )
     assert restaurar_estados.exec(
         "UPDATE Actividad SET estado = 'Entregada' "
